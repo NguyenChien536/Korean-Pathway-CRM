@@ -69,7 +69,7 @@ class LeadServiceTest {
         User counselor = User.builder().id(assigneeId).isActive(true)
                 .role(Role.builder().code("COUNSELOR").status(RoleStatus.ACTIVE).build()).build();
         Lead lead = Lead.builder().id(leadId).personId(personId).status(LeadStatus.OPEN).build();
-        when(leadRepository.findByIdAndDeletedAtIsNull(leadId)).thenReturn(Optional.of(lead));
+        when(leadRepository.findForStageUpdate(leadId)).thenReturn(Optional.of(lead));
         when(currentActorService.requireCurrentActor()).thenReturn(manager);
         when(userRepository.findWithRoleById(assigneeId)).thenReturn(Optional.of(counselor));
         when(leadRepository.saveAndFlush(lead)).thenReturn(lead);
@@ -89,7 +89,7 @@ class LeadServiceTest {
         User manager = User.builder().id(UUID.randomUUID())
                 .role(Role.builder().code("MANAGER").build()).build();
         Lead lead = Lead.builder().status(LeadStatus.OPEN).build();
-        when(leadRepository.findByIdAndDeletedAtIsNull(leadId)).thenReturn(Optional.of(lead));
+        when(leadRepository.findForStageUpdate(leadId)).thenReturn(Optional.of(lead));
         when(currentActorService.requireCurrentActor()).thenReturn(manager);
         when(userRepository.findWithRoleById(assigneeId)).thenReturn(Optional.of(
                 User.builder().id(assigneeId).isActive(true)
@@ -115,7 +115,7 @@ class LeadServiceTest {
         UUID leadId = UUID.randomUUID();
         User actor = User.builder().id(UUID.randomUUID())
                 .role(Role.builder().code("COUNSELOR").build()).build();
-        when(leadRepository.findByIdAndDeletedAtIsNull(leadId)).thenReturn(Optional.of(
+        when(leadRepository.findForStageUpdate(leadId)).thenReturn(Optional.of(
                 Lead.builder().assignedTo(UUID.randomUUID()).status(LeadStatus.OPEN).build()));
         when(currentActorService.requireCurrentActor()).thenReturn(actor);
 
@@ -443,7 +443,7 @@ class LeadServiceTest {
         LeadUpdateRequest request = new LeadUpdateRequest();
         request.setCampaignName("   ");
         when(currentActorService.requireCurrentActor()).thenReturn(actor);
-        when(leadRepository.findByIdAndDeletedAtIsNull(leadId)).thenReturn(Optional.of(lead));
+        when(leadRepository.findForStageUpdate(leadId)).thenReturn(Optional.of(lead));
         when(leadRepository.saveAndFlush(lead)).thenReturn(lead);
         when(personService.getById(personId)).thenReturn(Person.builder().id(personId).build());
 
@@ -469,7 +469,7 @@ class LeadServiceTest {
         request.setSourceId(newSourceId);
         request.setEstimatedBudget(new BigDecimal("10000000.00"));
         when(currentActorService.requireCurrentActor()).thenReturn(actor);
-        when(leadRepository.findByIdAndDeletedAtIsNull(leadId)).thenReturn(Optional.of(lead));
+        when(leadRepository.findForStageUpdate(leadId)).thenReturn(Optional.of(lead));
         when(leadCatalogService.resolveActiveSourceId(newSourceId)).thenReturn(newSourceId);
         when(leadRepository.saveAndFlush(lead)).thenReturn(lead);
         when(personService.getById(personId)).thenReturn(Person.builder().id(personId).build());
@@ -488,7 +488,7 @@ class LeadServiceTest {
         User actor = User.builder().id(UUID.randomUUID())
                 .role(Role.builder().code("COUNSELOR").build()).build();
         when(currentActorService.requireCurrentActor()).thenReturn(actor);
-        when(leadRepository.findByIdAndDeletedAtIsNull(leadId)).thenReturn(Optional.of(
+        when(leadRepository.findForStageUpdate(leadId)).thenReturn(Optional.of(
                 Lead.builder().assignedTo(UUID.randomUUID()).build()));
         LeadUpdateRequest request = new LeadUpdateRequest();
         request.setCampaignName("Mới");
@@ -506,7 +506,7 @@ class LeadServiceTest {
         User actor = User.builder().id(UUID.randomUUID())
                 .role(Role.builder().code("MANAGER").build()).build();
         when(currentActorService.requireCurrentActor()).thenReturn(actor);
-        when(leadRepository.findByIdAndDeletedAtIsNull(leadId)).thenReturn(Optional.of(
+        when(leadRepository.findForStageUpdate(leadId)).thenReturn(Optional.of(
                 Lead.builder().status(LeadStatus.CONVERTED).build()));
         LeadUpdateRequest request = new LeadUpdateRequest();
         request.setCampaignName("Mới");
@@ -528,7 +528,7 @@ class LeadServiceTest {
         request.setSourceId(sourceId);
         request.setCampaignName("Mới");
         when(currentActorService.requireCurrentActor()).thenReturn(actor);
-        when(leadRepository.findByIdAndDeletedAtIsNull(leadId)).thenReturn(Optional.of(lead));
+        when(leadRepository.findForStageUpdate(leadId)).thenReturn(Optional.of(lead));
         when(leadCatalogService.resolveActiveSourceId(sourceId))
                 .thenThrow(new AppException(ErrorCode.LEAD_SOURCE_NOT_FOUND));
 

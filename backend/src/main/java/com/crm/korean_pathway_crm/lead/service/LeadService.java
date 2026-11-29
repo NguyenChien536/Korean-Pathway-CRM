@@ -232,7 +232,7 @@ public class LeadService {
                 && request.getCampaignName() == null && request.getEstimatedBudget() == null)) {
             throw new AppException(ErrorCode.INVALID_REQUEST);
         }
-        Lead lead = leadRepository.findByIdAndDeletedAtIsNull(leadId)
+        Lead lead = leadRepository.findForStageUpdate(leadId)
                 .orElseThrow(() -> new AppException(ErrorCode.LEAD_NOT_FOUND));
 
         // Admin/Manager sửa mọi Lead; counselor hoặc role khác chỉ sửa Lead được giao.
@@ -270,7 +270,7 @@ public class LeadService {
         if (leadId == null || request == null || request.getAssigneeId() == null) {
             throw new AppException(ErrorCode.INVALID_REQUEST);
         }
-        Lead lead = leadRepository.findByIdAndDeletedAtIsNull(leadId)
+        Lead lead = leadRepository.findForStageUpdate(leadId)
                 .orElseThrow(() -> new AppException(ErrorCode.LEAD_NOT_FOUND));
 
         // Admin/Manager sửa mọi Lead; counselor hoặc role khác chỉ sửa Lead được giao.

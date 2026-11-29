@@ -48,6 +48,10 @@ public enum ErrorCode {
 
     LEAD_STAGE_UNAVAILABLE(4016, "Stage phải đang hoạt động, thuộc đúng pipeline và chưa kết thúc", HttpStatus.CONFLICT),
     LEAD_PIPELINE_UNAVAILABLE(4017, "Pipeline của Lead không khả dụng", HttpStatus.CONFLICT),
+    LEAD_CONVERSION_CONFLICT(4018, "Lead đã được chuyển đổi hoặc yêu cầu gửi lại không khớp", HttpStatus.CONFLICT),
+    LEAD_CONVERSION_STAGE_UNAVAILABLE(4019, "Chưa cấu hình stage WON đang hoạt động cho pipeline của Lead", HttpStatus.CONFLICT),
+    CONTRACT_NUMBER_ALREADY_EXISTS(5001, "Số hợp đồng đã được sử dụng", HttpStatus.CONFLICT),
+    CONTRACT_SIGNED_AT_INVALID(5002, "Thời điểm ký hợp đồng không được nằm trong tương lai", HttpStatus.BAD_REQUEST),
 
     RESOURCE_NOT_FOUND(9000, "Không tìm thấy tài nguyên yêu cầu", HttpStatus.NOT_FOUND),
     METHOD_NOT_ALLOWED(9001, "Phương thức HTTP không được hỗ trợ", HttpStatus.METHOD_NOT_ALLOWED),
