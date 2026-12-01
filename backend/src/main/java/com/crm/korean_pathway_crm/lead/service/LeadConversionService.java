@@ -93,6 +93,7 @@ public class LeadConversionService {
         // Mã dựa trên UUID, không dùng count/max + 1 vì có thể trùng khi chạy đồng thời.
         Customer customer = customerRepository.saveAndFlush(Customer.builder()
                 .personId(lead.getPersonId()).customerNumber("CUS-" + UUID.randomUUID())
+                .assignedTo(lead.getAssignedTo())
                 .becameCustomerAt(now).createdBy(actor.getId()).updatedBy(actor.getId()).build());
 
         // Ghi nhận hợp đồng giấy đã ký theo xác nhận của người có quyền.

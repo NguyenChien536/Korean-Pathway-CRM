@@ -14,6 +14,7 @@ import org.springframework.util.StringUtils;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
+import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
@@ -41,6 +42,33 @@ public class PersonContactService {
                 .map(contact -> type == PersonContactType.PHONE
                         ? contact.getNormalizedValue() : contact.getValue())
                 .orElse(null);
+    }
+
+    @Transactional
+    public void updatePreferredContact(Person person, PersonContactType type, String rawValue) {
+        if (person == null || type == null || rawValue == null || rawValue.isBlank()
+                || (type != PersonContactType.PHONE && type != PersonContactType.EMAIL)) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+        String value = rawValue.strip();
+        String normalized = type == PersonContactType.PHONE
+                ? phoneNormalizer.normalize(value) : value.toLowerCase(Locale.ROOT);
+        // Chỉ sửa contact đang được hiển thị; các contact khác của Person vẫn được giữ.
+        List<PersonContact> existing = findByPersonAndType(person.getId(), type);
+        if (existing.isEmpty()) {
+            create(person, type, value, normalized);
+        } else {
+            PersonContact preferred = existing.get(0);
+            boolean changed = !normalized.equals(preferred.getNormalizedValue());
+            preferred.setValue(value);
+            preferred.setNormalizedValue(normalized);
+            // Chỉ bỏ xác minh khi chính số/email được thay bằng giá trị khác.
+            if (changed) {
+                preferred.setVerified(false);
+                preferred.setVerifiedAt(null);
+            }
+            personContactRepository.save(preferred);
+        }
     }
 
     @Transactional(readOnly = true)

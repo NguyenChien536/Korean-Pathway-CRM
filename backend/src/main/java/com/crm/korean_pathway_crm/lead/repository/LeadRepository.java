@@ -13,6 +13,10 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface LeadRepository extends JpaRepository<Lead, UUID>, JpaSpecificationExecutor<Lead> {
+    @Query("select count(l) > 0 from Lead l where l.personId = :personId and l.deletedAt is null " +
+            "and l.status = com.crm.korean_pathway_crm.lead.enums.LeadStatus.OPEN " +
+            "and (l.assignedTo is null or l.assignedTo <> :actorId)")
+    boolean hasOpenLeadOutsideScope(@Param("personId") UUID personId, @Param("actorId") UUID actorId);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select l from Lead l where l.id = :id and l.deletedAt is null")
     Optional<Lead> findForStageUpdate(@Param("id") UUID id);

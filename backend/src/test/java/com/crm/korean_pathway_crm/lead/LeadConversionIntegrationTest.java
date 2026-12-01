@@ -3,6 +3,7 @@ package com.crm.korean_pathway_crm.lead;
 import com.crm.korean_pathway_crm.exception.AppException;
 import com.crm.korean_pathway_crm.customer.entity.Customer;
 import com.crm.korean_pathway_crm.customer.repository.CustomerRepository;
+import com.crm.korean_pathway_crm.customer.service.CustomerService;
 import com.crm.korean_pathway_crm.contract.entity.Contract;
 import com.crm.korean_pathway_crm.contract.enums.ContractStatus;
 import com.crm.korean_pathway_crm.contract.repository.ContractRepository;
@@ -55,6 +56,7 @@ class LeadConversionIntegrationTest {
     @Autowired RoleRepository roles;
     @Autowired JdbcTemplate jdbc;
     @Autowired CustomerRepository customers;
+    @Autowired CustomerService customerService;
     @Autowired ContractRepository contracts;
     @Autowired LeadConversionRepository conversions;
     @MockitoSpyBean LeadConversionMapper conversionMapper;
@@ -106,6 +108,7 @@ class LeadConversionIntegrationTest {
         var contract = contracts.findById(response.getContractId()).orElseThrow();
         assertThat(customer.getPersonId()).isEqualTo(lead.getPersonId());
         assertThat(customer.getCreatedBy()).isEqualTo(counselor.getId());
+        assertThat(customer.getAssignedTo()).isEqualTo(counselor.getId());
         assertThat(contract.getStatus()).isEqualTo(ContractStatus.SIGNED);
         assertThat(contract.getCustomerId()).isEqualTo(customer.getId());
         assertThat(contract.getCreatedBy()).isEqualTo(counselor.getId());
@@ -117,6 +120,19 @@ class LeadConversionIntegrationTest {
         assertThat(statusHistoryCount()).isEqualTo(1);
         assertThat(jdbc.queryForObject("select from_status from lead_status_history where lead_id = ?",
                 String.class, lead.getId())).isEqualTo("OPEN");
+
+        // Dùng customerId trong kết quả convert để xem khách hàng ngay sau chuyển đổi.
+        login("CUSTOMERS.READ");
+        var detail = customerService.getCustomerById(response.getCustomerId());
+        assertThat(detail.getPersonId()).isEqualTo(lead.getPersonId());
+        assertThat(detail.getFullName()).isEqualTo("Nguyễn Văn An");
+        assertThat(detail.getAssignedTo()).isEqualTo(counselor.getId());
+
+        // Assignee của Customer đã được lưu riêng, không phụ thuộc vào Lead sau đó.
+        stored.setAssignedTo(null);
+        leads.saveAndFlush(stored);
+        assertThat(customerService.getCustomerById(response.getCustomerId()).getAssignedTo())
+                .isEqualTo(counselor.getId());
     }
 
     @Test
@@ -159,6 +175,23 @@ class LeadConversionIntegrationTest {
         lead.setAssignedTo(null);
         leads.saveAndFlush(lead);
         assertThat(service.convert(lead.getId(), request(contractNumber)).getCustomerId()).isNotNull();
+    }
+
+    @Test
+    void managerConversionKeepsOriginalCounselorAsCustomerAssignee() {
+        Role role = roles.findByCodeIgnoreCase("MANAGER").orElseGet(() ->
+                roles.saveAndFlush(Role.builder().code("MANAGER").name("Manager").build()));
+        String username = UUID.randomUUID().toString();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        User manager = users.saveAndFlush(User.builder().username(username).email(username + "@test.local")
+                .fullName("Manager").passwordHash("test-only").role(role).createdAt(now).updatedAt(now).build());
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                manager.getId().toString(), null, java.util.List.of(new SimpleGrantedAuthority("LEADS.CONVERT"))));
+
+        var converted = service.convert(lead.getId(), request(contractNumber));
+        Customer customer = customers.findById(converted.getCustomerId()).orElseThrow();
+        assertThat(customer.getAssignedTo()).isEqualTo(counselor.getId());
+        assertThat(customer.getCreatedBy()).isEqualTo(manager.getId());
     }
 
     @Test

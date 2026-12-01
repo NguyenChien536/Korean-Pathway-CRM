@@ -53,6 +53,8 @@ public enum ErrorCode {
     CONTRACT_NUMBER_ALREADY_EXISTS(5001, "Số hợp đồng đã được sử dụng", HttpStatus.CONFLICT),
     CONTRACT_SIGNED_AT_INVALID(5002, "Thời điểm ký hợp đồng không được nằm trong tương lai", HttpStatus.BAD_REQUEST),
 
+    CUSTOMER_NOT_FOUND(6001, "Không tìm thấy khách hàng", HttpStatus.NOT_FOUND),
+
     RESOURCE_NOT_FOUND(9000, "Không tìm thấy tài nguyên yêu cầu", HttpStatus.NOT_FOUND),
     METHOD_NOT_ALLOWED(9001, "Phương thức HTTP không được hỗ trợ", HttpStatus.METHOD_NOT_ALLOWED),
     UNSUPPORTED_MEDIA_TYPE(9002, "Định dạng dữ liệu gửi lên không được hỗ trợ", HttpStatus.UNSUPPORTED_MEDIA_TYPE),
