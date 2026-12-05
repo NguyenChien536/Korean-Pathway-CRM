@@ -50,6 +50,6 @@ jobs:
           cache: maven
           cache-dependency-path: backend/pom.xml
 
-      - name: Verify Flyway schema and Lead conversion on PostgreSQL
+      - name: Verify Flyway and business flows on PostgreSQL
         working-directory: backend
-        run: bash ./mvnw -B -Dtest=FlywayMigrationSmokeTest,LeadConversionPostgresIntegrationTest test
+        run: bash ./mvnw -B -Dtest=FlywayMigrationSmokeTest,LeadConversionPostgresIntegrationTest,StudentProfilePostgresIntegrationTest test

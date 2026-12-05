@@ -74,6 +74,7 @@ The current API includes:
 - `/crm-korean/api/v1/users` — user administration and the signed-in user's `/me` endpoints.
 - `/crm-korean/api/v1/roles` — role management and role-permission assignment.
 - `/crm-korean/api/v1/permissions` — read the application-managed permission catalog.
+- `POST /crm-korean/api/v1/student-profiles` — open a new study-abroad profile for an active Customer within the caller's scope. The server selects the default profile pipeline, its initial stage, and the Customer's assigned counselor.
 
 Use the OpenAPI UI at `http://localhost:8081/crm-korean/swagger-ui/index.html` while the backend is running.
 
@@ -85,7 +86,7 @@ Run the regular automated suite from the repository root:
 .\backend\mvnw.cmd -f backend\pom.xml test
 ```
 
-Most tests use an in-memory H2 database for speed. `FlywayMigrationSmokeTest` runs against PostgreSQL when `MIGRATION_TEST_DB_URL`, `MIGRATION_TEST_DB_USERNAME` and `MIGRATION_TEST_DB_PASSWORD` are provided; the GitHub Actions workflow supplies them automatically. A separate PostgreSQL security-policy run and local database instructions are documented in [backend/DEVELOPMENT.md](backend/DEVELOPMENT.md).
+Most tests use an in-memory H2 database for speed. The Flyway smoke test and the Lead-conversion and Student-Profile business tests run against a separate PostgreSQL database when `MIGRATION_TEST_DB_URL`, `MIGRATION_TEST_DB_USERNAME` and `MIGRATION_TEST_DB_PASSWORD` are provided; the GitHub Actions workflow supplies them automatically. A separate PostgreSQL security-policy run and local database instructions are documented in [backend/DEVELOPMENT.md](backend/DEVELOPMENT.md).
 
 Versioned migration files are in `backend/src/main/resources/db/migration`:
 
