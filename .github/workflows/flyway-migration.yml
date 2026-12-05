@@ -1,4 +1,4 @@
-name: Flyway migration smoke test
+name: PostgreSQL migration and conversion tests
 
 on:
   push:
@@ -50,6 +50,6 @@ jobs:
           cache: maven
           cache-dependency-path: backend/pom.xml
 
-      - name: Run Flyway migration smoke test
+      - name: Verify Flyway schema and Lead conversion on PostgreSQL
         working-directory: backend
-        run: bash ./mvnw -B -Dtest=FlywayMigrationSmokeTest test
+        run: bash ./mvnw -B -Dtest=FlywayMigrationSmokeTest,LeadConversionPostgresIntegrationTest test
