@@ -1,6 +1,7 @@
 package com.crm.korean_pathway_crm.studentprofile.service;
 
 import com.crm.korean_pathway_crm.common.enums.CatalogStatus;
+import com.crm.korean_pathway_crm.common.dto.PageResponse;
 import com.crm.korean_pathway_crm.common.security.CurrentActorService;
 import com.crm.korean_pathway_crm.customer.entity.Customer;
 import com.crm.korean_pathway_crm.customer.enums.CustomerStatus;
@@ -18,6 +19,8 @@ import com.crm.korean_pathway_crm.pipeline.repository.PipelineRepository;
 import com.crm.korean_pathway_crm.pipeline.repository.PipelineStageRepository;
 import com.crm.korean_pathway_crm.pipeline.repository.StageHistoryRepository;
 import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileCreationRequest;
+import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileFilterRequest;
+import com.crm.korean_pathway_crm.studentprofile.specification.StudentProfileSpecification;
 import com.crm.korean_pathway_crm.studentprofile.dto.response.StudentProfileResponse;
 import com.crm.korean_pathway_crm.studentprofile.entity.StudentProfile;
 import com.crm.korean_pathway_crm.studentprofile.entity.StudentProfileStatusHistory;
@@ -31,9 +34,13 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.util.StringUtils;
 
 import java.util.Locale;
 import java.util.UUID;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -49,6 +56,41 @@ public class StudentProfileService {
     private final CurrentActorService currentActorService;
     private final CustomerAccessPolicy customerAccessPolicy;
     private final StudentProfileMapper mapper;
+
+    @Transactional(readOnly = true)
+    @PreAuthorize("hasAuthority('PROFILES.READ')")
+    public StudentProfileResponse getById(UUID id) {
+        if (id == null) throw new AppException(ErrorCode.INVALID_REQUEST);
+        User actor = currentActorService.requireCurrentActor();
+        StudentProfile profile = profileRepository.findById(id)
+                .filter(value -> value.getDeletedAt() == null)
+                .filter(value -> customerAccessPolicy.canAccessAll(actor) || actor.getId().equals(value.getCounselorId()))
+                .orElseThrow(() -> new AppException(ErrorCode.PROFILE_NOT_FOUND));
+        return mapper.toResponse(profile);
+    }
+
+    @Transactional(readOnly = true)
+    @PreAuthorize("hasAuthority('PROFILES.READ')")
+    public PageResponse<StudentProfileResponse> getAll(StudentProfileFilterRequest request) {
+        if (request == null || request.getPage() < 0 || request.getSize() < 1 || request.getSize() > 100
+                || (request.getSearch() != null && request.getSearch().length() > 100)) {
+            throw new AppException(ErrorCode.INVALID_PARAMETER);
+        }
+        User actor = currentActorService.requireCurrentActor();
+        String field = StringUtils.hasText(request.getSortBy()) ? request.getSortBy().strip() : "openedAt";
+        if (!Set.of("openedAt", "createdAt", "profileNumber", "status", "id").contains(field))
+            throw new AppException(ErrorCode.INVALID_PARAMETER);
+        Sort.Direction direction = Sort.Direction.DESC;
+        if (StringUtils.hasText(request.getSortDir())) {
+            try { direction = Sort.Direction.fromString(request.getSortDir().strip()); }
+            catch (IllegalArgumentException error) { throw new AppException(ErrorCode.INVALID_PARAMETER); }
+        }
+        Sort sort = "id".equals(field) ? Sort.by(direction, field)
+                : Sort.by(new Sort.Order(direction, field), Sort.Order.asc("id"));
+        return PageResponse.of(profileRepository.findAll(
+                StudentProfileSpecification.of(request, actor.getId(), customerAccessPolicy.canAccessAll(actor)),
+                PageRequest.of(request.getPage(), request.getSize(), sort)).map(mapper::toResponse));
+    }
 
     @Transactional
     @PreAuthorize("hasAuthority('PROFILES.CREATE')")

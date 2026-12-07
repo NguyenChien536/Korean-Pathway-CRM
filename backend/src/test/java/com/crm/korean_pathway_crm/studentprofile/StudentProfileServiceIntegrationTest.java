@@ -10,6 +10,7 @@ import com.crm.korean_pathway_crm.person.repository.PersonRepository;
 import com.crm.korean_pathway_crm.role.entity.Role;
 import com.crm.korean_pathway_crm.role.repository.RoleRepository;
 import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileCreationRequest;
+import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileFilterRequest;
 import com.crm.korean_pathway_crm.studentprofile.enums.StudentProfileStatus;
 import com.crm.korean_pathway_crm.studentprofile.repository.StudentProfileRepository;
 import com.crm.korean_pathway_crm.studentprofile.service.StudentProfileService;
@@ -80,6 +81,43 @@ class StudentProfileServiceIntegrationTest {
     @AfterEach
     void clearAuthentication() {
         SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void readsOnlyAssignedProfilesBeforePaginationAndHidesDeletedProfiles() {
+        var own = service.create(request());
+        var hidden = service.create(request());
+        var removed = profiles.findById(hidden.getId()).orElseThrow();
+        removed.setDeletedAt(LocalDateTime.now(ZoneOffset.UTC));
+        profiles.saveAndFlush(removed);
+        User other = createUser("COUNSELOR");
+        var copy = com.crm.korean_pathway_crm.studentprofile.entity.StudentProfile.builder()
+                .customerId(customer.getId()).profileNumber("PRO-" + UUID.randomUUID())
+                .pipelineId(pipelineId).stageId(initialStageId).counselorId(other.getId()).build();
+        profiles.saveAndFlush(copy);
+        login(counselor, "PROFILES.READ");
+        var filter = new StudentProfileFilterRequest();
+        filter.setSize(1);
+        assertThat(service.getAll(filter).getTotalElements()).isEqualTo(1);
+        assertThat(service.getAll(filter).getContent().get(0).getId()).isEqualTo(own.getId());
+        assertThat(service.getById(own.getId()).getId()).isEqualTo(own.getId());
+        assertError(ErrorCode.PROFILE_NOT_FOUND, () -> service.getById(copy.getId()));
+        assertError(ErrorCode.PROFILE_NOT_FOUND, () -> service.getById(hidden.getId()));
+        filter.setCounselorId(other.getId());
+        assertThat(service.getAll(filter).getTotalElements()).isZero();
+        login(createUser("MANAGER"), "PROFILES.READ");
+        assertThat(service.getAll(new StudentProfileFilterRequest()).getTotalElements()).isEqualTo(2);
+        assertThat(service.getById(copy.getId()).getId()).isEqualTo(copy.getId());
+    }
+
+    @Test
+    void profileReadRequiresAuthorityAndRejectsInvalidSorting() {
+        var own = service.create(request());
+        assertThatThrownBy(() -> service.getById(own.getId())).isInstanceOf(AccessDeniedException.class);
+        login(counselor, "PROFILES.READ");
+        var filter = new StudentProfileFilterRequest();
+        filter.setSortBy("passwordHash");
+        assertError(ErrorCode.INVALID_PARAMETER, () -> service.getAll(filter));
     }
 
     @Test
