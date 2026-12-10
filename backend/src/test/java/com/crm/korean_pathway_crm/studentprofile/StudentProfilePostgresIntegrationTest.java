@@ -8,10 +8,19 @@ import com.crm.korean_pathway_crm.role.repository.RoleRepository;
 import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileCreationRequest;
 import com.crm.korean_pathway_crm.studentprofile.enums.StudentProfileStatus;
 import com.crm.korean_pathway_crm.studentprofile.service.StudentProfileService;
+import com.crm.korean_pathway_crm.studentprofile.service.StudentProfileStageService;
+import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileStageUpdateRequest;
+import com.crm.korean_pathway_crm.studentprofile.dto.response.StudentProfileResponse;
+import com.crm.korean_pathway_crm.studentprofile.entity.StudentProfile;
+import com.crm.korean_pathway_crm.studentprofile.mapper.StudentProfileMapper;
+import com.crm.korean_pathway_crm.studentprofile.repository.StudentProfileRepository;
+import com.crm.korean_pathway_crm.exception.AppException;
+import com.crm.korean_pathway_crm.exception.ErrorCode;
 import com.crm.korean_pathway_crm.user.entity.User;
 import com.crm.korean_pathway_crm.user.repository.UserRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -20,13 +29,20 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 
 // Chỉ chạy với database PostgreSQL riêng cho test; Flyway tạo catalog và các FK/trigger thật.
 @SpringBootTest(properties = {
@@ -41,6 +57,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 @EnabledIfEnvironmentVariable(named = "MIGRATION_TEST_DB_URL", matches = ".+")
 class StudentProfilePostgresIntegrationTest {
     @Autowired StudentProfileService service;
+    @Autowired StudentProfileStageService stageService;
+    @Autowired StudentProfileRepository profiles;
+    @MockitoSpyBean StudentProfileMapper mapper;
     @Autowired CustomerRepository customers;
     @Autowired PersonRepository persons;
     @Autowired UserRepository users;
@@ -54,6 +73,15 @@ class StudentProfilePostgresIntegrationTest {
 
     @Test
     void createsProfileAndBothHistoriesOnMigratedPostgresSchema() {
+        var response = createProfile();
+        assertThat(response.getStatus()).isEqualTo(StudentProfileStatus.OPEN);
+        assertThat(response.getVisaTypeCode()).isEqualTo("D-4-1");
+        assertThat(countHistory(response.getId())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from student_profile_status_history where student_profile_id = ?",
+                Integer.class, response.getId())).isEqualTo(1);
+    }
+
+    private StudentProfileResponse createProfile() {
         String username = "profile_pg_" + UUID.randomUUID();
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         User counselor = users.saveAndFlush(User.builder().username(username).email(username + "@test.local")
@@ -70,16 +98,81 @@ class StudentProfilePostgresIntegrationTest {
         request.setCustomerId(customer.getId());
         request.setVisaTypeCode("D-4-1");
         request.setTargetIntake("2027 Spring");
-        var response = service.create(request);
+        return service.create(request);
+    }
 
-        assertThat(response.getStatus()).isEqualTo(StudentProfileStatus.OPEN);
-        assertThat(response.getCounselorId()).isEqualTo(counselor.getId());
-        assertThat(response.getVisaTypeCode()).isEqualTo("D-4-1");
-        assertThat(jdbc.queryForObject("select count(*) from student_profiles where id = ?",
-                Integer.class, response.getId())).isEqualTo(1);
-        assertThat(jdbc.queryForObject("select count(*) from stage_history where student_profile_id = ?",
-                Integer.class, response.getId())).isEqualTo(1);
-        assertThat(jdbc.queryForObject("select count(*) from student_profile_status_history where student_profile_id = ?",
-                Integer.class, response.getId())).isEqualTo(1);
+    @Test
+    @Timeout(30)
+    void simultaneousMovesFromSameStageHaveOneWinnerAndOneConflict() throws Exception {
+        var profile = createProfile();
+        UUID translation = targetStage(profile.getPipelineId(), "TRANSLATION");
+        UUID submission = targetStage(profile.getPipelineId(), "SCHOOL_SUBMISSION");
+        var ready = new CountDownLatch(2);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var first = executor.submit(() -> moveAfterBothReady(profile, translation, ready));
+            var second = executor.submit(() -> moveAfterBothReady(profile, submission, ready));
+            assertThat(List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder("OK", "CONFLICT");
+            UUID actual = profiles.findById(profile.getId()).orElseThrow().getStageId();
+            assertThat(actual).isIn(translation, submission);
+            assertThat(countHistory(profile.getId())).isEqualTo(2);
+            assertThat(jdbc.queryForObject(
+                    "select to_stage_id from stage_history where student_profile_id = ? and from_stage_id = ?",
+                    UUID.class, profile.getId(), profile.getStageId())).isEqualTo(actual);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void failureAfterFlushRollsBackStageAndHistoryTogether() {
+        var profile = createProfile();
+        loginForUpdate(profile.getCounselorId());
+        // Mapper lỗi sau saveAndFlush, kiểm tra bằng transaction mới phải thấy dữ liệu ban đầu.
+        doThrow(new IllegalStateException("Simulated response failure")).when(mapper).toResponse(any(StudentProfile.class));
+        assertThatThrownBy(() -> stageService.updateStage(profile.getId(),
+                change(profile.getStageId(), targetStage(profile.getPipelineId(), "TRANSLATION"))))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(profiles.findById(profile.getId()).orElseThrow().getStageId()).isEqualTo(profile.getStageId());
+        assertThat(countHistory(profile.getId())).isEqualTo(1);
+    }
+
+    private String moveAfterBothReady(StudentProfileResponse profile, UUID target, CountDownLatch ready)
+            throws InterruptedException {
+        loginForUpdate(profile.getCounselorId());
+        try {
+            ready.countDown();
+            if (!ready.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Workers not ready");
+            stageService.updateStage(profile.getId(), change(profile.getStageId(), target));
+            return "OK";
+        } catch (AppException error) {
+            if (error.getErrorCode() != ErrorCode.CONCURRENT_MODIFICATION) throw error;
+            return "CONFLICT";
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    private void loginForUpdate(UUID actorId) {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                actorId.toString(), null, List.of(new SimpleGrantedAuthority("PROFILES.UPDATE"))));
+    }
+
+    private StudentProfileStageUpdateRequest change(UUID expected, UUID target) {
+        var request = new StudentProfileStageUpdateRequest();
+        request.setExpectedStageId(expected);
+        request.setTargetStageId(target);
+        return request;
+    }
+
+    private UUID targetStage(UUID pipelineId, String code) {
+        return jdbc.queryForObject("select id from pipeline_stages where pipeline_id = ? and code = ?",
+                UUID.class, pipelineId, code);
+    }
+
+    private int countHistory(UUID profileId) {
+        return jdbc.queryForObject("select count(*) from stage_history where student_profile_id = ?",
+                Integer.class, profileId);
     }
 }

@@ -60,6 +60,9 @@ public enum ErrorCode {
     PROFILE_INITIAL_STAGE_NOT_CONFIGURED(7002, "Chưa cấu hình giai đoạn đầu cho hồ sơ du học", HttpStatus.INTERNAL_SERVER_ERROR),
     VISA_TYPE_UNAVAILABLE(7003, "Loại visa không tồn tại hoặc đã ngừng hoạt động", HttpStatus.BAD_REQUEST),
     PROFILE_NOT_FOUND(7004, "Không tìm thấy hồ sơ du học", HttpStatus.NOT_FOUND),
+    PROFILE_NOT_MODIFIABLE(7005, "Chỉ có thể chuyển giai đoạn hồ sơ đang mở", HttpStatus.CONFLICT),
+    PROFILE_STAGE_UNAVAILABLE(7006, "Giai đoạn phải đang hoạt động, thuộc đúng pipeline hồ sơ và chưa kết thúc", HttpStatus.CONFLICT),
+    PROFILE_PIPELINE_UNAVAILABLE(7007, "Pipeline của hồ sơ không khả dụng", HttpStatus.CONFLICT),
 
     RESOURCE_NOT_FOUND(9000, "Không tìm thấy tài nguyên yêu cầu", HttpStatus.NOT_FOUND),
     METHOD_NOT_ALLOWED(9001, "Phương thức HTTP không được hỗ trợ", HttpStatus.METHOD_NOT_ALLOWED),

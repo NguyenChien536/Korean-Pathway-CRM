@@ -11,9 +11,12 @@ import com.crm.korean_pathway_crm.role.entity.Role;
 import com.crm.korean_pathway_crm.role.repository.RoleRepository;
 import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileCreationRequest;
 import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileFilterRequest;
+import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileStageUpdateRequest;
+import com.crm.korean_pathway_crm.studentprofile.dto.response.StudentProfileStageResponse;
 import com.crm.korean_pathway_crm.studentprofile.enums.StudentProfileStatus;
 import com.crm.korean_pathway_crm.studentprofile.repository.StudentProfileRepository;
 import com.crm.korean_pathway_crm.studentprofile.service.StudentProfileService;
+import com.crm.korean_pathway_crm.studentprofile.service.StudentProfileStageService;
 import com.crm.korean_pathway_crm.user.entity.User;
 import com.crm.korean_pathway_crm.user.repository.UserRepository;
 import jakarta.persistence.EntityManager;
@@ -44,6 +47,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Transactional // Fixture của từng test được rollback, tránh pipeline/visa của test trước ảnh hưởng test sau.
 class StudentProfileServiceIntegrationTest {
     @Autowired StudentProfileService service;
+    @Autowired StudentProfileStageService stageService;
     @Autowired StudentProfileRepository profiles;
     @Autowired CustomerRepository customers;
     @Autowired PersonRepository persons;
@@ -191,6 +195,113 @@ class StudentProfileServiceIntegrationTest {
         login(counselor, "CUSTOMERS.READ");
         assertThatThrownBy(() -> service.create(request())).isInstanceOf(AccessDeniedException.class);
         assertThat(profiles.count()).isZero();
+    }
+
+    @Test
+    void listsOnlyActiveOpenStagesFromProfilesOwnPipelineInOrder() {
+        var profile = service.create(request());
+        UUID next = addStage(pipelineId, "TRANSLATION", 20, "OPEN", false, "ACTIVE");
+        addStage(pipelineId, "OLD", 30, "OPEN", false, "INACTIVE");
+        addStage(pipelineId, "DONE", 40, "WON", true, "ACTIVE");
+        login(counselor, "PROFILES.READ");
+        assertThat(stageService.getAvailableStages(profile.getId()))
+                .extracting(StudentProfileStageResponse::getId)
+                .containsExactly(initialStageId, next);
+    }
+
+    @Test
+    void changesStageWithAuditAndRejectsStaleRequestWithoutAdditionalHistory() {
+        var profile = service.create(request());
+        UUID next = addStage(pipelineId, "TRANSLATION", 20, "OPEN", false, "ACTIVE");
+        login(counselor, "PROFILES.UPDATE");
+        var change = stageRequest(initialStageId, next);
+        change.setReason("  Đã nhận đủ giấy tờ  ");
+        var response = stageService.updateStage(profile.getId(), change);
+        assertThat(response.getStageId()).isEqualTo(next);
+        assertThat(response.getStatus()).isEqualTo(StudentProfileStatus.OPEN);
+        assertThat(profiles.findById(profile.getId()).orElseThrow().getUpdatedBy()).isEqualTo(counselor.getId());
+        assertThat(count("stage_history", profile.getId())).isEqualTo(2);
+        assertThat(jdbc.queryForObject(
+                "select reason from stage_history where student_profile_id = ? and from_stage_id = ?",
+                String.class, profile.getId(), initialStageId)).isEqualTo("Đã nhận đủ giấy tờ");
+        assertError(ErrorCode.CONCURRENT_MODIFICATION, () -> stageService.updateStage(profile.getId(), change));
+        assertThat(stageService.updateStage(profile.getId(), stageRequest(next, next)).getStageId()).isEqualTo(next);
+        assertThat(count("stage_history", profile.getId())).isEqualTo(2);
+    }
+
+    @Test
+    void stageApisRequireAuthorityAndHideOtherCounselorsOrDeletedProfiles() {
+        var profile = service.create(request());
+        assertThatThrownBy(() -> stageService.getAvailableStages(profile.getId()))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> stageService.updateStage(profile.getId(), stageRequest(initialStageId, initialStageId)))
+                .isInstanceOf(AccessDeniedException.class);
+        login(createUser("COUNSELOR"), "PROFILES.READ");
+        assertError(ErrorCode.PROFILE_NOT_FOUND, () -> stageService.getAvailableStages(profile.getId()));
+        login(createUser("COUNSELOR"), "PROFILES.UPDATE");
+        assertError(ErrorCode.PROFILE_NOT_FOUND,
+                () -> stageService.updateStage(profile.getId(), stageRequest(initialStageId, initialStageId)));
+        login(createUser("MANAGER"), "PROFILES.READ");
+        assertThat(stageService.getAvailableStages(profile.getId())).hasSize(1);
+        var deleted = profiles.findById(profile.getId()).orElseThrow();
+        deleted.setDeletedAt(LocalDateTime.now(ZoneOffset.UTC));
+        profiles.saveAndFlush(deleted);
+        assertError(ErrorCode.PROFILE_NOT_FOUND, () -> stageService.getAvailableStages(profile.getId()));
+        login(counselor, "PROFILES.UPDATE");
+        assertError(ErrorCode.PROFILE_NOT_FOUND,
+                () -> stageService.updateStage(profile.getId(), stageRequest(initialStageId, initialStageId)));
+    }
+
+    @Test
+    void rejectsClosedProfileAndInvalidTargetOrPipeline() {
+        var profile = service.create(request());
+        UUID inactive = addStage(pipelineId, "OLD", 20, "OPEN", false, "INACTIVE");
+        UUID terminal = addStage(pipelineId, "DONE", 30, "WON", true, "ACTIVE");
+        UUID otherPipeline = UUID.randomUUID();
+        jdbc.update("""
+                insert into pipelines (id, code, name, entity_type, is_default, status, created_at, updated_at)
+                values (?, ?, 'Lead', 'LEAD', false, 'ACTIVE', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """, otherPipeline, otherPipeline.toString());
+        UUID foreignStage = addStage(otherPipeline, "NEW", 10, "OPEN", false, "ACTIVE");
+        login(counselor, "PROFILES.UPDATE");
+        for (UUID target : List.of(inactive, terminal, foreignStage, UUID.randomUUID())) {
+            assertError(ErrorCode.PROFILE_STAGE_UNAVAILABLE,
+                    () -> stageService.updateStage(profile.getId(), stageRequest(initialStageId, target)));
+        }
+        var entity = profiles.findById(profile.getId()).orElseThrow();
+        for (StudentProfileStatus status : List.of(StudentProfileStatus.ON_HOLD,
+                StudentProfileStatus.COMPLETED, StudentProfileStatus.CANCELLED)) {
+            entity.setStatus(status);
+            profiles.saveAndFlush(entity);
+            assertError(ErrorCode.PROFILE_NOT_MODIFIABLE,
+                    () -> stageService.updateStage(profile.getId(), stageRequest(initialStageId, initialStageId)));
+        }
+        entity.setStatus(StudentProfileStatus.OPEN);
+        profiles.saveAndFlush(entity);
+        jdbc.update("update pipelines set status = 'INACTIVE' where id = ?", pipelineId);
+        // Xóa cache persistence để đọc lại pipeline đã đổi bằng JDBC.
+        entityManager.clear();
+        assertError(ErrorCode.PROFILE_PIPELINE_UNAVAILABLE,
+                () -> stageService.updateStage(profile.getId(), stageRequest(initialStageId, initialStageId)));
+        assertThat(count("stage_history", profile.getId())).isEqualTo(1);
+    }
+
+    private UUID addStage(UUID pipeline, String code, int order, String category, boolean terminal, String status) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                insert into pipeline_stages (id, pipeline_id, code, name, order_index, category,
+                    is_initial, is_terminal, status, created_at)
+                values (?, ?, ?, ?, ?, ?, false, ?, ?, CURRENT_TIMESTAMP)
+                """, id, pipeline, code, code, order, category, terminal, status);
+        return id;
+    }
+
+    private StudentProfileStageUpdateRequest stageRequest(
+            UUID expected, UUID target) {
+        var request = new StudentProfileStageUpdateRequest();
+        request.setExpectedStageId(expected);
+        request.setTargetStageId(target);
+        return request;
     }
 
     private StudentProfileCreationRequest request() {
