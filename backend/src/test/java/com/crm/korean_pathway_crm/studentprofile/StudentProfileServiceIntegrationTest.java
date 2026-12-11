@@ -12,11 +12,13 @@ import com.crm.korean_pathway_crm.role.repository.RoleRepository;
 import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileCreationRequest;
 import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileFilterRequest;
 import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileStageUpdateRequest;
+import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileStatusUpdateRequest;
 import com.crm.korean_pathway_crm.studentprofile.dto.response.StudentProfileStageResponse;
 import com.crm.korean_pathway_crm.studentprofile.enums.StudentProfileStatus;
 import com.crm.korean_pathway_crm.studentprofile.repository.StudentProfileRepository;
 import com.crm.korean_pathway_crm.studentprofile.service.StudentProfileService;
 import com.crm.korean_pathway_crm.studentprofile.service.StudentProfileStageService;
+import com.crm.korean_pathway_crm.studentprofile.service.StudentProfileStatusService;
 import com.crm.korean_pathway_crm.user.entity.User;
 import com.crm.korean_pathway_crm.user.repository.UserRepository;
 import jakarta.persistence.EntityManager;
@@ -48,6 +50,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class StudentProfileServiceIntegrationTest {
     @Autowired StudentProfileService service;
     @Autowired StudentProfileStageService stageService;
+    @Autowired StudentProfileStatusService statusService;
     @Autowired StudentProfileRepository profiles;
     @Autowired CustomerRepository customers;
     @Autowired PersonRepository persons;
@@ -284,6 +287,127 @@ class StudentProfileServiceIntegrationTest {
         assertError(ErrorCode.PROFILE_PIPELINE_UNAVAILABLE,
                 () -> stageService.updateStage(profile.getId(), stageRequest(initialStageId, initialStageId)));
         assertThat(count("stage_history", profile.getId())).isEqualTo(1);
+    }
+
+    @Test
+    void pausesAndResumesWithoutChangingStageOrOpeningTime() {
+        var profile = service.create(request());
+        login(counselor, "PROFILES.UPDATE");
+        var hold = statusRequest(StudentProfileStatus.OPEN, StudentProfileStatus.ON_HOLD, "  Chờ bổ sung tài chính  ");
+        var paused = statusService.updateStatus(profile.getId(), hold);
+        assertThat(paused.getStatus()).isEqualTo(StudentProfileStatus.ON_HOLD);
+        assertThat(paused.getStageId()).isEqualTo(profile.getStageId());
+        assertThat(paused.getOpenedAt()).isEqualTo(profile.getOpenedAt());
+        assertError(ErrorCode.PROFILE_NOT_MODIFIABLE,
+                () -> stageService.updateStage(profile.getId(), stageRequest(initialStageId, initialStageId)));
+        assertThat(jdbc.queryForObject(
+                "select reason from student_profile_status_history where student_profile_id = ? and from_status = 'OPEN'",
+                String.class, profile.getId())).isEqualTo("Chờ bổ sung tài chính");
+
+        var resumed = statusService.updateStatus(profile.getId(),
+                statusRequest(StudentProfileStatus.ON_HOLD, StudentProfileStatus.OPEN, "   "));
+        assertThat(resumed.getStatus()).isEqualTo(StudentProfileStatus.OPEN);
+        assertThat(resumed.getStageId()).isEqualTo(profile.getStageId());
+        assertThat(resumed.getOpenedAt()).isEqualTo(profile.getOpenedAt());
+        var stored = profiles.findById(profile.getId()).orElseThrow();
+        assertThat(stored.getClosedAt()).isNull();
+        assertThat(stored.getUpdatedBy()).isEqualTo(counselor.getId());
+        assertThat(count("student_profile_status_history", profile.getId())).isEqualTo(3);
+        assertThat(count("stage_history", profile.getId())).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "select changed_by from student_profile_status_history where student_profile_id = ? and from_status = 'ON_HOLD'",
+                UUID.class, profile.getId())).isEqualTo(counselor.getId());
+    }
+
+    @Test
+    void repeatingDesiredStatusDoesNotAddHistoryOrModifyAudit() {
+        var profile = service.create(request());
+        login(counselor, "PROFILES.UPDATE");
+        var hold = statusRequest(StudentProfileStatus.OPEN, StudentProfileStatus.ON_HOLD, "Chờ giấy tờ");
+        statusService.updateStatus(profile.getId(), hold);
+        var updatedAt = profiles.findById(profile.getId()).orElseThrow().getUpdatedAt();
+        assertThat(statusService.updateStatus(profile.getId(), hold).getStatus())
+                .isEqualTo(StudentProfileStatus.ON_HOLD);
+        assertThat(profiles.findById(profile.getId()).orElseThrow().getUpdatedAt()).isEqualTo(updatedAt);
+        assertThat(count("student_profile_status_history", profile.getId())).isEqualTo(2);
+
+        var resume = statusRequest(StudentProfileStatus.ON_HOLD, StudentProfileStatus.OPEN, null);
+        statusService.updateStatus(profile.getId(), resume);
+        statusService.updateStatus(profile.getId(), resume);
+        assertThat(count("student_profile_status_history", profile.getId())).isEqualTo(3);
+    }
+
+    @Test
+    void requiresHoldReasonAndRejectsStaleOrUnsupportedRequests() {
+        var profile = service.create(request());
+        login(counselor, "PROFILES.UPDATE");
+        for (String reason : new String[] {null, "", "  \t "}) {
+            assertError(ErrorCode.PROFILE_HOLD_REASON_REQUIRED, () -> statusService.updateStatus(profile.getId(),
+                    statusRequest(StudentProfileStatus.OPEN, StudentProfileStatus.ON_HOLD, reason)));
+        }
+        assertError(ErrorCode.CONCURRENT_MODIFICATION, () -> statusService.updateStatus(profile.getId(),
+                statusRequest(StudentProfileStatus.ON_HOLD, StudentProfileStatus.ON_HOLD, "Chờ giấy tờ")));
+        for (StudentProfileStatus closed : List.of(StudentProfileStatus.COMPLETED, StudentProfileStatus.CANCELLED)) {
+            assertError(ErrorCode.PROFILE_STATUS_TRANSITION_NOT_ALLOWED, () -> statusService.updateStatus(profile.getId(),
+                    statusRequest(StudentProfileStatus.OPEN, closed, "Lý do")));
+        }
+        assertError(ErrorCode.INVALID_REQUEST, () -> statusService.updateStatus(profile.getId(),
+                statusRequest(null, StudentProfileStatus.ON_HOLD, "Lý do")));
+        assertError(ErrorCode.INVALID_REQUEST, () -> statusService.updateStatus(profile.getId(),
+                statusRequest(StudentProfileStatus.OPEN, null, "Lý do")));
+        assertError(ErrorCode.INVALID_REQUEST, () -> statusService.updateStatus(profile.getId(),
+                statusRequest(StudentProfileStatus.OPEN, StudentProfileStatus.ON_HOLD, "x".repeat(1001))));
+        assertError(ErrorCode.INVALID_REQUEST, () -> statusService.updateStatus(profile.getId(), null));
+        assertError(ErrorCode.INVALID_REQUEST, () -> statusService.updateStatus(null,
+                statusRequest(StudentProfileStatus.OPEN, StudentProfileStatus.ON_HOLD, "Lý do")));
+        assertThat(count("student_profile_status_history", profile.getId())).isEqualTo(1);
+    }
+
+    @Test
+    void statusChangesRequireAuthorityAndRecordScopeIncludingNoOp() {
+        var profile = service.create(request());
+        var hold = statusRequest(StudentProfileStatus.OPEN, StudentProfileStatus.ON_HOLD, "Chờ giấy tờ");
+        assertThatThrownBy(() -> statusService.updateStatus(profile.getId(), hold))
+                .isInstanceOf(AccessDeniedException.class);
+        login(createUser("COUNSELOR"), "PROFILES.UPDATE");
+        assertError(ErrorCode.PROFILE_NOT_FOUND, () -> statusService.updateStatus(profile.getId(), hold));
+        assertError(ErrorCode.PROFILE_NOT_FOUND, () -> statusService.updateStatus(UUID.randomUUID(), hold));
+        login(createUser("MANAGER"), "PROFILES.UPDATE");
+        assertThat(statusService.updateStatus(profile.getId(), hold).getStatus()).isEqualTo(StudentProfileStatus.ON_HOLD);
+        login(createUser("COUNSELOR"), "PROFILES.UPDATE");
+        assertError(ErrorCode.PROFILE_NOT_FOUND, () -> statusService.updateStatus(profile.getId(), hold));
+        login(createUser("SYSTEM_ADMIN"), "PROFILES.UPDATE");
+        assertThat(statusService.updateStatus(profile.getId(),
+                statusRequest(StudentProfileStatus.ON_HOLD, StudentProfileStatus.OPEN, null)).getStatus())
+                .isEqualTo(StudentProfileStatus.OPEN);
+        var deleted = profiles.findById(profile.getId()).orElseThrow();
+        deleted.setDeletedAt(LocalDateTime.now(ZoneOffset.UTC));
+        profiles.saveAndFlush(deleted);
+        assertError(ErrorCode.PROFILE_NOT_FOUND, () -> statusService.updateStatus(profile.getId(), hold));
+    }
+
+    @Test
+    void closedProfilesCannotBeResumedOrPaused() {
+        var profile = service.create(request());
+        login(counselor, "PROFILES.UPDATE");
+        var stored = profiles.findById(profile.getId()).orElseThrow();
+        for (StudentProfileStatus closed : List.of(StudentProfileStatus.COMPLETED, StudentProfileStatus.CANCELLED)) {
+            stored.setStatus(closed);
+            stored.setClosedAt(LocalDateTime.now(ZoneOffset.UTC));
+            profiles.saveAndFlush(stored);
+            assertError(ErrorCode.PROFILE_STATUS_TRANSITION_NOT_ALLOWED, () -> statusService.updateStatus(profile.getId(),
+                    statusRequest(closed, StudentProfileStatus.OPEN, null)));
+        }
+        assertThat(count("student_profile_status_history", profile.getId())).isEqualTo(1);
+    }
+
+    private StudentProfileStatusUpdateRequest statusRequest(
+            StudentProfileStatus expected, StudentProfileStatus target, String reason) {
+        var request = new StudentProfileStatusUpdateRequest();
+        request.setExpectedStatus(expected);
+        request.setTargetStatus(target);
+        request.setReason(reason);
+        return request;
     }
 
     private UUID addStage(UUID pipeline, String code, int order, String category, boolean terminal, String status) {

@@ -9,6 +9,8 @@ import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileCreat
 import com.crm.korean_pathway_crm.studentprofile.enums.StudentProfileStatus;
 import com.crm.korean_pathway_crm.studentprofile.service.StudentProfileService;
 import com.crm.korean_pathway_crm.studentprofile.service.StudentProfileStageService;
+import com.crm.korean_pathway_crm.studentprofile.service.StudentProfileStatusService;
+import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileStatusUpdateRequest;
 import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileStageUpdateRequest;
 import com.crm.korean_pathway_crm.studentprofile.dto.response.StudentProfileResponse;
 import com.crm.korean_pathway_crm.studentprofile.entity.StudentProfile;
@@ -58,6 +60,7 @@ import static org.mockito.Mockito.doThrow;
 class StudentProfilePostgresIntegrationTest {
     @Autowired StudentProfileService service;
     @Autowired StudentProfileStageService stageService;
+    @Autowired StudentProfileStatusService statusService;
     @Autowired StudentProfileRepository profiles;
     @MockitoSpyBean StudentProfileMapper mapper;
     @Autowired CustomerRepository customers;
@@ -136,6 +139,101 @@ class StudentProfilePostgresIntegrationTest {
                 .isInstanceOf(IllegalStateException.class);
         assertThat(profiles.findById(profile.getId()).orElseThrow().getStageId()).isEqualTo(profile.getStageId());
         assertThat(countHistory(profile.getId())).isEqualTo(1);
+    }
+
+    @Test
+    @Timeout(30)
+    void simultaneousHoldRetriesWriteOnlyOneStatusChange() throws Exception {
+        var profile = createProfile();
+        var ready = new CountDownLatch(2);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var first = executor.submit(() -> updateAfterBothReady(profile, ready,
+                    () -> statusService.updateStatus(profile.getId(), holdRequest())));
+            var second = executor.submit(() -> updateAfterBothReady(profile, ready,
+                    () -> statusService.updateStatus(profile.getId(), holdRequest())));
+            assertThat(List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS)))
+                    .containsExactly("OK", "OK");
+            var stored = profiles.findById(profile.getId()).orElseThrow();
+            assertThat(stored.getStatus()).isEqualTo(StudentProfileStatus.ON_HOLD);
+            assertThat(stored.getStageId()).isEqualTo(profile.getStageId());
+            assertThat(stored.getClosedAt()).isNull();
+            assertThat(countStatusHistory(profile.getId())).isEqualTo(2);
+            assertThat(countHistory(profile.getId())).isEqualTo(1);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void failureAfterFlushRollsBackStatusAndItsHistory() {
+        var profile = createProfile();
+        loginForUpdate(profile.getCounselorId());
+        doThrow(new IllegalStateException("Simulated response failure")).when(mapper).toResponse(any(StudentProfile.class));
+        assertThatThrownBy(() -> statusService.updateStatus(profile.getId(), holdRequest()))
+                .isInstanceOf(IllegalStateException.class);
+        var stored = profiles.findById(profile.getId()).orElseThrow();
+        assertThat(stored.getStatus()).isEqualTo(StudentProfileStatus.OPEN);
+        assertThat(stored.getStageId()).isEqualTo(profile.getStageId());
+        assertThat(countStatusHistory(profile.getId())).isEqualTo(1);
+    }
+
+    @Test
+    @Timeout(30)
+    void stageMoveAndHoldUseSameLockWithoutOverwritingStatus() throws Exception {
+        var profile = createProfile();
+        UUID translation = targetStage(profile.getPipelineId(), "TRANSLATION");
+        var ready = new CountDownLatch(2);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var hold = executor.submit(() -> updateAfterBothReady(profile, ready,
+                    () -> statusService.updateStatus(profile.getId(), holdRequest())));
+            var move = executor.submit(() -> updateAfterBothReady(profile, ready,
+                    () -> stageService.updateStage(profile.getId(), change(profile.getStageId(), translation))));
+            assertThat(hold.get(20, TimeUnit.SECONDS)).isEqualTo("OK");
+            String moveResult = move.get(20, TimeUnit.SECONDS);
+            assertThat(moveResult).isIn("OK", ErrorCode.PROFILE_NOT_MODIFIABLE.name());
+            var stored = profiles.findById(profile.getId()).orElseThrow();
+            assertThat(stored.getStatus()).isEqualTo(StudentProfileStatus.ON_HOLD);
+            if ("OK".equals(moveResult)) {
+                assertThat(stored.getStageId()).isEqualTo(translation);
+                assertThat(countHistory(profile.getId())).isEqualTo(2);
+            } else {
+                assertThat(stored.getStageId()).isEqualTo(profile.getStageId());
+                assertThat(countHistory(profile.getId())).isEqualTo(1);
+            }
+            assertThat(countStatusHistory(profile.getId())).isEqualTo(2);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private String updateAfterBothReady(StudentProfileResponse profile, CountDownLatch ready, Runnable action)
+            throws InterruptedException {
+        loginForUpdate(profile.getCounselorId());
+        try {
+            ready.countDown();
+            if (!ready.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Workers not ready");
+            action.run();
+            return "OK";
+        } catch (AppException error) {
+            return error.getErrorCode().name();
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    private StudentProfileStatusUpdateRequest holdRequest() {
+        var request = new StudentProfileStatusUpdateRequest();
+        request.setExpectedStatus(StudentProfileStatus.OPEN);
+        request.setTargetStatus(StudentProfileStatus.ON_HOLD);
+        request.setReason("Chờ giấy tờ");
+        return request;
+    }
+
+    private int countStatusHistory(UUID profileId) {
+        return jdbc.queryForObject("select count(*) from student_profile_status_history where student_profile_id = ?",
+                Integer.class, profileId);
     }
 
     private String moveAfterBothReady(StudentProfileResponse profile, UUID target, CountDownLatch ready)

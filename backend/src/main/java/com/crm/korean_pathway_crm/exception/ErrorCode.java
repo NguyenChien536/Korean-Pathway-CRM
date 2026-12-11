@@ -63,6 +63,8 @@ public enum ErrorCode {
     PROFILE_NOT_MODIFIABLE(7005, "Chỉ có thể chuyển giai đoạn hồ sơ đang mở", HttpStatus.CONFLICT),
     PROFILE_STAGE_UNAVAILABLE(7006, "Giai đoạn phải đang hoạt động, thuộc đúng pipeline hồ sơ và chưa kết thúc", HttpStatus.CONFLICT),
     PROFILE_PIPELINE_UNAVAILABLE(7007, "Pipeline của hồ sơ không khả dụng", HttpStatus.CONFLICT),
+    PROFILE_STATUS_TRANSITION_NOT_ALLOWED(7008, "Chỉ hỗ trợ tạm dừng và tiếp tục hồ sơ chưa kết thúc", HttpStatus.CONFLICT),
+    PROFILE_HOLD_REASON_REQUIRED(7009, "Cần nhập lý do tạm dừng hồ sơ", HttpStatus.BAD_REQUEST),
 
     RESOURCE_NOT_FOUND(9000, "Không tìm thấy tài nguyên yêu cầu", HttpStatus.NOT_FOUND),
     METHOD_NOT_ALLOWED(9001, "Phương thức HTTP không được hỗ trợ", HttpStatus.METHOD_NOT_ALLOWED),
