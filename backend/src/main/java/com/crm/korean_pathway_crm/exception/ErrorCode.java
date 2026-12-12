@@ -65,6 +65,8 @@ public enum ErrorCode {
     PROFILE_PIPELINE_UNAVAILABLE(7007, "Pipeline của hồ sơ không khả dụng", HttpStatus.CONFLICT),
     PROFILE_STATUS_TRANSITION_NOT_ALLOWED(7008, "Chỉ hỗ trợ tạm dừng và tiếp tục hồ sơ chưa kết thúc", HttpStatus.CONFLICT),
     PROFILE_HOLD_REASON_REQUIRED(7009, "Cần nhập lý do tạm dừng hồ sơ", HttpStatus.BAD_REQUEST),
+    PROFILE_CANCEL_NOT_ALLOWED(7010, "Chỉ được hủy hồ sơ đang xử lý hoặc tạm dừng", HttpStatus.CONFLICT),
+    PROFILE_CANCEL_STAGE_UNAVAILABLE(7011, "Giai đoạn hủy của pipeline hồ sơ chưa được cấu hình hợp lệ", HttpStatus.CONFLICT),
 
     RESOURCE_NOT_FOUND(9000, "Không tìm thấy tài nguyên yêu cầu", HttpStatus.NOT_FOUND),
     METHOD_NOT_ALLOWED(9001, "Phương thức HTTP không được hỗ trợ", HttpStatus.METHOD_NOT_ALLOWED),

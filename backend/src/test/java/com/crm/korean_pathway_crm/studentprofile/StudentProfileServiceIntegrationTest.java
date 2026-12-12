@@ -42,6 +42,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileStatusCancelRequest;
 
 @SpringBootTest(properties =
         "spring.datasource.url=jdbc:h2:mem:student_profile_create;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1")
@@ -399,6 +400,60 @@ class StudentProfileServiceIntegrationTest {
                     statusRequest(closed, StudentProfileStatus.OPEN, null)));
         }
         assertThat(count("student_profile_status_history", profile.getId())).isEqualTo(1);
+    }
+
+    @Test
+    void cancelsOpenProfileAndRecordsHistory() {
+        // ARRANGE: Tạo một Profile đang OPEN.
+        // setUp() đã đăng nhập counselor với quyền PROFILES.CREATE.
+        var profile = service.create(request());
+
+        // Tạo stage hủy trong pipeline đang dùng cho bài test.
+        UUID cancelledStageId = addStage(
+                pipelineId,
+                "CANCELLED",
+                90,
+                "LOST",
+                true,
+                "ACTIVE"
+        );
+
+        // Chuyển quyền của người đăng nhập để gọi chức năng hủy.
+        login(counselor, "PROFILES.UPDATE");
+
+        var cancelRequest = new StudentProfileStatusCancelRequest();
+        cancelRequest.setExpectedStatus(StudentProfileStatus.OPEN);
+        cancelRequest.setExpectedStageId(profile.getStageId());
+        cancelRequest.setReason("  Gia đình chưa đủ tài chính  ");
+
+        // ACT: Gọi chức năng cần kiểm tra.
+        var result = statusService.cancel(profile.getId(), cancelRequest);
+
+        // ASSERT: Kiểm tra dữ liệu trả về.
+        assertThat(result.getId()).isEqualTo(profile.getId());
+        assertThat(result.getStatus())
+                .isEqualTo(StudentProfileStatus.CANCELLED);
+        assertThat(result.getStageId()).isEqualTo(cancelledStageId);
+
+        // Đẩy dữ liệu xuống DB và bỏ các entity đang được giữ trong bộ nhớ.
+        entityManager.flush();
+        entityManager.clear();
+
+        // Đọc lại để kiểm tra dữ liệu đã ghi xuống database test.
+        var stored = profiles.findById(profile.getId()).orElseThrow();
+
+        assertThat(stored.getStatus())
+                .isEqualTo(StudentProfileStatus.CANCELLED);
+        assertThat(stored.getStageId()).isEqualTo(cancelledStageId);
+        assertThat(stored.getClosedAt()).isNotNull();
+        assertThat(stored.getUpdatedBy()).isEqualTo(counselor.getId());
+
+        // Khi tạo Profile đã có một history mỗi loại.
+        // Hủy thành công phải thêm một history mỗi loại nữa.
+        assertThat(count("student_profile_status_history", profile.getId()))
+                .isEqualTo(2);
+        assertThat(count("stage_history", profile.getId()))
+                .isEqualTo(2);
     }
 
     private StudentProfileStatusUpdateRequest statusRequest(
