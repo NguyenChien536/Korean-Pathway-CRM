@@ -60,6 +60,69 @@ class StudentProfileStatusControllerTest {
     }
 
     @Test
+    void bindsCancelRequestAndWrapsCancelledProfile() throws Exception {
+        var service = mock(StudentProfileStatusService.class);
+        var mvc = MockMvcBuilders.standaloneSetup(new StudentProfileStatusController(service)).build();
+        UUID id = UUID.randomUUID();
+        UUID stageId = UUID.randomUUID();
+        var result = new StudentProfileResponse();
+        result.setId(id);
+        result.setStatus(StudentProfileStatus.CANCELLED);
+        when(service.cancel(eq(id), any())).thenReturn(result);
+
+        mvc.perform(patch("/api/v1/student-profiles/{id}/cancel", id)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"expectedStatus":"OPEN","expectedStageId":"%s","reason":"Gia đình xin hủy"}
+                                """.formatted(stageId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.id").value(id.toString()))
+                .andExpect(jsonPath("$.result.status").value("CANCELLED"));
+        verify(service).cancel(eq(id), argThat(request ->
+                request.getExpectedStatus() == StudentProfileStatus.OPEN
+                        && stageId.equals(request.getExpectedStageId())
+                        && "Gia đình xin hủy".equals(request.getReason())));
+    }
+
+    @Test
+    void invalidCancelRequestReturns400BeforeService() throws Exception {
+        var service = mock(StudentProfileStatusService.class);
+        var mvc = MockMvcBuilders.standaloneSetup(new StudentProfileStatusController(service))
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        String valid = """
+                {"expectedStatus":"OPEN","expectedStageId":"%s","reason":"Gia đình xin hủy"}
+                """.formatted(UUID.randomUUID());
+        for (String body : new String[] {
+                "{}",
+                valid.replace("\"OPEN\"", "null"),
+                valid.replace("\"OPEN\"", "\"UNKNOWN\""),
+                "{\"expectedStatus\":\"OPEN\",\"reason\":\"Gia đình xin hủy\"}",
+                valid.replace("Gia đình xin hủy", "   "),
+                valid.replace("\"Gia đình xin hủy\"", "null"),
+                valid.replace("Gia đình xin hủy", "x".repeat(1001))}) {
+            mvc.perform(patch("/api/v1/student-profiles/{id}/cancel", UUID.randomUUID())
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void cancellationConflictUses409AndApplicationErrorCode() throws Exception {
+        var service = mock(StudentProfileStatusService.class);
+        var mvc = MockMvcBuilders.standaloneSetup(new StudentProfileStatusController(service))
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        when(service.cancel(any(), any())).thenThrow(new AppException(ErrorCode.CONCURRENT_MODIFICATION));
+        mvc.perform(patch("/api/v1/student-profiles/{id}/cancel", UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"expectedStatus":"OPEN","expectedStageId":"%s","reason":"Gia đình xin hủy"}
+                                """.formatted(UUID.randomUUID())))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(ErrorCode.CONCURRENT_MODIFICATION.getCode()));
+    }
+
+    @Test
     void businessErrorsUseExistingErrorContract() throws Exception {
         var service = mock(StudentProfileStatusService.class);
         var mvc = MockMvcBuilders.standaloneSetup(new StudentProfileStatusController(service))

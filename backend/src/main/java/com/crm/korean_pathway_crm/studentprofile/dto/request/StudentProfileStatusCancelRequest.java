@@ -20,7 +20,7 @@ public class StudentProfileStatusCancelRequest {
     @NotNull
     private UUID expectedStageId;
 
-    // Service yêu cầu có lý do khi tạm dừng, lý do tiếp tục là tùy chọn.
+    // Bắt buộc nhập lý do hủy hồ sơ để lưu lịch sử.
     @NotBlank
     @Size(max = 1000)
     private String reason;

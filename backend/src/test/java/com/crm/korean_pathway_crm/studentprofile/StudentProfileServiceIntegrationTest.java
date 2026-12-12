@@ -12,6 +12,7 @@ import com.crm.korean_pathway_crm.role.repository.RoleRepository;
 import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileCreationRequest;
 import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileFilterRequest;
 import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileStageUpdateRequest;
+import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileStatusCancelRequest;
 import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileStatusUpdateRequest;
 import com.crm.korean_pathway_crm.studentprofile.dto.response.StudentProfileStageResponse;
 import com.crm.korean_pathway_crm.studentprofile.enums.StudentProfileStatus;
@@ -42,7 +43,6 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileStatusCancelRequest;
 
 @SpringBootTest(properties =
         "spring.datasource.url=jdbc:h2:mem:student_profile_create;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1")
@@ -454,6 +454,187 @@ class StudentProfileServiceIntegrationTest {
                 .isEqualTo(2);
         assertThat(count("stage_history", profile.getId()))
                 .isEqualTo(2);
+    }
+
+    @Test
+    void cancelRejectsChangedStageWithUnchangedStatus() {
+        var profile = service.create(request());
+        addStage(pipelineId, "CANCELLED", 90, "LOST", true, "ACTIVE");
+        UUID translation = addStage(pipelineId, "TRANSLATION", 20, "OPEN", false, "ACTIVE");
+        login(counselor, "PROFILES.UPDATE");
+        var cancel = cancelRequest(initialStageId);
+
+        // Màn hình giữ stage cũ, nhưng người khác đã chuyển hồ sơ sang bước tiếp theo.
+        stageService.updateStage(profile.getId(), stageRequest(initialStageId, translation));
+
+        assertError(ErrorCode.CONCURRENT_MODIFICATION, () -> statusService.cancel(profile.getId(), cancel));
+        var stored = profiles.findById(profile.getId()).orElseThrow();
+        assertThat(stored.getStatus()).isEqualTo(StudentProfileStatus.OPEN);
+        assertThat(stored.getStageId()).isEqualTo(translation);
+        assertThat(stored.getClosedAt()).isNull();
+        assertThat(count("student_profile_status_history", profile.getId())).isEqualTo(1);
+        assertThat(count("stage_history", profile.getId())).isEqualTo(2);
+    }
+
+    @Test
+    void cancelRejectsChangedStatusWithUnchangedStage() {
+        var profile = service.create(request());
+        addStage(pipelineId, "CANCELLED", 90, "LOST", true, "ACTIVE");
+        login(counselor, "PROFILES.UPDATE");
+        var cancel = cancelRequest(profiles.findById(profile.getId()).orElseThrow().getStageId());
+
+        // Tạm dừng giữ nguyên stage, nhưng yêu cầu hủy vẫn mang status OPEN cũ.
+        statusService.updateStatus(profile.getId(),
+                statusRequest(StudentProfileStatus.OPEN, StudentProfileStatus.ON_HOLD, "Chờ giấy tờ"));
+
+        assertError(ErrorCode.CONCURRENT_MODIFICATION, () -> statusService.cancel(profile.getId(), cancel));
+        var stored = profiles.findById(profile.getId()).orElseThrow();
+        assertThat(stored.getStatus()).isEqualTo(StudentProfileStatus.ON_HOLD);
+        assertThat(stored.getStageId()).isEqualTo(initialStageId);
+        assertThat(stored.getClosedAt()).isNull();
+        assertThat(count("student_profile_status_history", profile.getId())).isEqualTo(2);
+        assertThat(count("stage_history", profile.getId())).isEqualTo(1);
+    }
+
+    @Test
+    void cancelsHeldProfileWithEqualStageUuidFromAnotherObject() {
+        var profile = service.create(request());
+        UUID cancelledStage = addStage(pipelineId, "CANCELLED", 90, "LOST", true, "ACTIVE");
+        login(counselor, "PROFILES.UPDATE");
+        statusService.updateStatus(profile.getId(),
+                statusRequest(StudentProfileStatus.OPEN, StudentProfileStatus.ON_HOLD, "Chờ giấy tờ"));
+        var cancel = cancelRequest(UUID.fromString(initialStageId.toString()));
+        cancel.setExpectedStatus(StudentProfileStatus.ON_HOLD);
+
+        // UUID được deserialize từ HTTP là object khác nhưng có cùng giá trị.
+        assertThat(cancel.getExpectedStageId()).isNotSameAs(initialStageId);
+        var result = statusService.cancel(profile.getId(), cancel);
+
+        assertThat(result.getStatus()).isEqualTo(StudentProfileStatus.CANCELLED);
+        assertThat(result.getStageId()).isEqualTo(cancelledStage);
+        assertThat(count("student_profile_status_history", profile.getId())).isEqualTo(3);
+        assertThat(count("stage_history", profile.getId())).isEqualTo(2);
+    }
+
+    @Test
+    void repeatingCancellationPreservesHistoryReasonAndClosingTime() {
+        var profile = service.create(request());
+        addStage(pipelineId, "CANCELLED", 90, "LOST", true, "ACTIVE");
+        login(counselor, "PROFILES.UPDATE");
+        var cancel = cancelRequest(initialStageId);
+        statusService.cancel(profile.getId(), cancel);
+        entityManager.flush();
+        entityManager.clear();
+        var before = profiles.findById(profile.getId()).orElseThrow();
+        var closedAt = before.getClosedAt();
+        var updatedAt = before.getUpdatedAt();
+
+        statusService.cancel(profile.getId(), cancel);
+        entityManager.flush();
+        entityManager.clear();
+
+        var after = profiles.findById(profile.getId()).orElseThrow();
+        assertThat(after.getClosedAt()).isEqualTo(closedAt);
+        assertThat(after.getUpdatedAt()).isEqualTo(updatedAt);
+        assertThat(count("student_profile_status_history", profile.getId())).isEqualTo(2);
+        assertThat(count("stage_history", profile.getId())).isEqualTo(2);
+        assertThat(jdbc.queryForObject("""
+                select reason from student_profile_status_history
+                where student_profile_id = ? and to_status = 'CANCELLED'
+                """, String.class, profile.getId())).isEqualTo("Gia đình chưa đủ tài chính");
+    }
+
+    @Test
+    void cancellationRequiresAuthorityAndScopeEvenWhenAlreadyCancelled() {
+        var profile = service.create(request());
+        addStage(pipelineId, "CANCELLED", 90, "LOST", true, "ACTIVE");
+        var cancel = cancelRequest(initialStageId);
+        assertThatThrownBy(() -> statusService.cancel(profile.getId(), cancel))
+                .isInstanceOf(AccessDeniedException.class);
+        login(createUser("COUNSELOR"), "PROFILES.UPDATE");
+        assertError(ErrorCode.PROFILE_NOT_FOUND, () -> statusService.cancel(profile.getId(), cancel));
+        assertError(ErrorCode.PROFILE_NOT_FOUND, () -> statusService.cancel(UUID.randomUUID(), cancel));
+
+        login(createUser("MANAGER"), "PROFILES.UPDATE");
+        assertThat(statusService.cancel(profile.getId(), cancel).getStatus())
+                .isEqualTo(StudentProfileStatus.CANCELLED);
+        login(createUser("COUNSELOR"), "PROFILES.UPDATE");
+        assertError(ErrorCode.PROFILE_NOT_FOUND, () -> statusService.cancel(profile.getId(), cancel));
+        login(createUser("SYSTEM_ADMIN"), "PROFILES.UPDATE");
+        assertThat(statusService.cancel(profile.getId(), cancel).getStatus())
+                .isEqualTo(StudentProfileStatus.CANCELLED);
+
+        var stored = profiles.findById(profile.getId()).orElseThrow();
+        stored.setDeletedAt(LocalDateTime.now(ZoneOffset.UTC));
+        profiles.saveAndFlush(stored);
+        assertError(ErrorCode.PROFILE_NOT_FOUND, () -> statusService.cancel(profile.getId(), cancel));
+    }
+
+    @Test
+    void completedProfileCannotBeCancelled() {
+        var profile = service.create(request());
+        var stored = profiles.findById(profile.getId()).orElseThrow();
+        stored.setStatus(StudentProfileStatus.COMPLETED);
+        stored.setClosedAt(LocalDateTime.now(ZoneOffset.UTC));
+        profiles.saveAndFlush(stored);
+        login(counselor, "PROFILES.UPDATE");
+
+        assertError(ErrorCode.PROFILE_CANCEL_NOT_ALLOWED,
+                () -> statusService.cancel(profile.getId(), cancelRequest(initialStageId)));
+        assertThat(count("student_profile_status_history", profile.getId())).isEqualTo(1);
+        assertThat(count("stage_history", profile.getId())).isEqualTo(1);
+    }
+
+    @Test
+    void cancellationRejectsInvalidRequestBeforeWritingHistory() {
+        var profile = service.create(request());
+        login(counselor, "PROFILES.UPDATE");
+        for (String reason : new String[] {null, "", "   ", "x".repeat(1001)}) {
+            var cancel = cancelRequest(initialStageId);
+            cancel.setReason(reason);
+            assertError(ErrorCode.INVALID_REQUEST, () -> statusService.cancel(profile.getId(), cancel));
+        }
+        for (StudentProfileStatus expected : new StudentProfileStatus[] {
+                null, StudentProfileStatus.CANCELLED, StudentProfileStatus.COMPLETED}) {
+            var cancel = cancelRequest(initialStageId);
+            cancel.setExpectedStatus(expected);
+            assertError(ErrorCode.INVALID_REQUEST, () -> statusService.cancel(profile.getId(), cancel));
+        }
+        assertError(ErrorCode.INVALID_REQUEST, () -> statusService.cancel(profile.getId(), cancelRequest(null)));
+        assertError(ErrorCode.INVALID_REQUEST, () -> statusService.cancel(profile.getId(), null));
+        assertError(ErrorCode.INVALID_REQUEST, () -> statusService.cancel(null, cancelRequest(initialStageId)));
+        assertThat(count("student_profile_status_history", profile.getId())).isEqualTo(1);
+        assertThat(count("stage_history", profile.getId())).isEqualTo(1);
+    }
+
+    @Test
+    void cancellationRequiresActivePipelineAndValidTerminalStage() {
+        var profile = service.create(request());
+        login(counselor, "PROFILES.UPDATE");
+        var cancel = cancelRequest(initialStageId);
+        assertError(ErrorCode.PROFILE_CANCEL_STAGE_UNAVAILABLE, () -> statusService.cancel(profile.getId(), cancel));
+        UUID stage = addStage(pipelineId, "CANCELLED", 90, "LOST", true, "INACTIVE");
+        assertError(ErrorCode.PROFILE_CANCEL_STAGE_UNAVAILABLE, () -> statusService.cancel(profile.getId(), cancel));
+        jdbc.update("update pipeline_stages set status = 'ACTIVE', is_terminal = false where id = ?", stage);
+        assertError(ErrorCode.PROFILE_CANCEL_STAGE_UNAVAILABLE, () -> statusService.cancel(profile.getId(), cancel));
+        jdbc.update("update pipeline_stages set is_terminal = true, category = 'OPEN' where id = ?", stage);
+        assertError(ErrorCode.PROFILE_CANCEL_STAGE_UNAVAILABLE, () -> statusService.cancel(profile.getId(), cancel));
+        jdbc.update("update pipeline_stages set category = 'LOST' where id = ?", stage);
+        jdbc.update("update pipelines set status = 'INACTIVE' where id = ?", pipelineId);
+        entityManager.flush(); // Giữ các history khởi tạo đang chờ ghi trước khi clear.
+        entityManager.clear(); // Truy vấn JDBC vừa đổi pipeline; bỏ bản ACTIVE đang được JPA giữ trong bộ nhớ.
+        assertError(ErrorCode.PROFILE_PIPELINE_UNAVAILABLE, () -> statusService.cancel(profile.getId(), cancel));
+        assertThat(profiles.findById(profile.getId()).orElseThrow().getStatus()).isEqualTo(StudentProfileStatus.OPEN);
+        assertThat(count("student_profile_status_history", profile.getId())).isEqualTo(1);
+        assertThat(count("stage_history", profile.getId())).isEqualTo(1);
+    }
+
+    private StudentProfileStatusCancelRequest cancelRequest(UUID expectedStageId) {
+        var request = new StudentProfileStatusCancelRequest();
+        request.setExpectedStatus(StudentProfileStatus.OPEN);
+        request.setExpectedStageId(expectedStageId);
+        request.setReason("  Gia đình chưa đủ tài chính  ");
+        return request;
     }
 
     private StudentProfileStatusUpdateRequest statusRequest(

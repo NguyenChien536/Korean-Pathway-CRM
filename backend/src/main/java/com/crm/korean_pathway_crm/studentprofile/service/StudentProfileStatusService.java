@@ -88,8 +88,7 @@ public class StudentProfileStatusService {
     @Transactional
     @PreAuthorize("hasAuthority('PROFILES.UPDATE')")
     public StudentProfileResponse cancel(UUID profileId, StudentProfileStatusCancelRequest request) {
-        //Kiểm tra request. ID/request không được null, đủ trạng thái dự kiến, stage dự kiến và lý do hợp lệ.
-        // Trạng thái dự kiến chỉ được là OPEN hoặc ON_HOLD.
+        // Chỉ nhận yêu cầu hủy từ màn hình đang hiển thị hồ sơ OPEN hoặc ON_HOLD.
         if (profileId == null
                 || request == null
                 || request.getExpectedStatus() == null
@@ -103,29 +102,28 @@ public class StudentProfileStatusService {
         }
 
         User actor = currentActorService.requireCurrentActor();
-        // Lấy Profile bằng findForStageUpdate(). Đây là hàm có khóa hàng mà API đổi stage và tạm dừng đang dùng.
+        // Dùng chung khóa với đổi stage và tạm dừng để các thao tác được xử lý lần lượt.
         StudentProfile profile = profileRepository.findForStageUpdate(profileId)
                 .orElseThrow(() -> new AppException(ErrorCode.PROFILE_NOT_FOUND));
 
         ensureAccessible(profile, actor);
 
-        // Hồ sơ đã kết thúc cần nghiệp vụ mở lại riêng. API này chỉ xử lý Cancel.
-        // Yêu cầu gửi lại sau khi đã hủy: trả kết quả hiện tại,
-// không tạo thêm lịch sử hoặc sửa lý do hủy ban đầu.
+        // Kiểm tra scope trước khi trả kết quả cũ. Gửi lại không đổi lý do, ngày đóng hoặc history.
         if (profile.getStatus() == StudentProfileStatus.CANCELLED) {
             return mapper.toResponse(profile);
         }
 
-// Chỉ hủy hồ sơ đang xử lý hoặc đang tạm dừng.
+        // Hồ sơ đã hoàn tất cần được giữ nguyên để tra cứu lịch sử.
         if (!isOpenOrOnHold(profile.getStatus())) {
             throw new AppException(ErrorCode.PROFILE_CANCEL_NOT_ALLOWED);
         }
 
         String reason = request.getReason().strip();
 
-        //So sánh status và stage hiện tại với hai trường expected.... Khác thì trả CONCURRENT_MODIFICATION.
+        // Chỉ một trong hai giá trị thay đổi cũng cần người dùng xem lại trước khi hủy.
+        // UUID phải so sánh theo giá trị vì object nhận từ request có thể là một instance khác.
         if (profile.getStatus() != request.getExpectedStatus()
-                && profile.getStageId() != request.getExpectedStageId()) {
+                || !profile.getStageId().equals(request.getExpectedStageId())) {
             throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
         }
 
@@ -137,21 +135,13 @@ public class StudentProfileStatusService {
                 .orElseThrow(() ->
                         new AppException(ErrorCode.PROFILE_PIPELINE_UNAVAILABLE));
 
-// Tìm stage kết thúc do hủy trong chính pipeline của hồ sơ.
-        PipelineStage cancelledStage =
-                stageRepository
-                        .findByPipelineIdAndCodeAndCategoryAndTerminalTrueAndStatus(
-                                profile.getPipelineId(),
-                                "CANCELLED",
-                                PipelineStageCategory.LOST,
-                                CatalogStatus.ACTIVE
-                        )
-                        .orElseThrow(() ->
-                                new AppException(
-                                        ErrorCode.PROFILE_CANCEL_STAGE_UNAVAILABLE
-                                )
-                        );
+        // Tìm stage hủy trong pipeline của hồ sơ, không lấy theo pipeline mặc định hiện tại.
+        PipelineStage cancelledStage = stageRepository
+                .findByPipelineIdAndCodeAndCategoryAndTerminalTrueAndStatus(
+                        profile.getPipelineId(), "CANCELLED", PipelineStageCategory.LOST, CatalogStatus.ACTIVE)
+                .orElseThrow(() -> new AppException(ErrorCode.PROFILE_CANCEL_STAGE_UNAVAILABLE));
 
+        // Ghi giá trị cũ vào cả hai lịch sử trước khi thay đổi Profile.
         historyRepository.save(
                 StudentProfileStatusHistory.builder()
                         .studentProfileId(profile.getId())
@@ -176,6 +166,7 @@ public class StudentProfileStatusService {
         profile.setClosedAt(LocalDateTime.now(ZoneOffset.UTC));
         profile.setUpdatedBy(actor.getId());
 
+        // Nếu bước ghi hoặc tạo response lỗi, transaction hoàn tác Profile và cả hai history.
         profileRepository.saveAndFlush(profile);
         return mapper.toResponse(profile);
     }
