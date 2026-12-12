@@ -6,6 +6,7 @@ import com.crm.korean_pathway_crm.person.entity.Person;
 import com.crm.korean_pathway_crm.person.repository.PersonRepository;
 import com.crm.korean_pathway_crm.role.repository.RoleRepository;
 import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileCreationRequest;
+import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileStatusCancelRequest;
 import com.crm.korean_pathway_crm.studentprofile.enums.StudentProfileStatus;
 import com.crm.korean_pathway_crm.studentprofile.service.StudentProfileService;
 import com.crm.korean_pathway_crm.studentprofile.service.StudentProfileStageService;
@@ -206,6 +207,114 @@ class StudentProfilePostgresIntegrationTest {
         } finally {
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void cancellationClosesProfileAndWritesBothHistoriesOnPostgres() {
+        var profile = createProfile();
+        loginForUpdate(profile.getCounselorId());
+        var result = statusService.cancel(profile.getId(), cancelRequest(profile));
+        UUID cancelledStage = targetStage(profile.getPipelineId(), "CANCELLED");
+
+        assertThat(result.getStatus()).isEqualTo(StudentProfileStatus.CANCELLED);
+        assertThat(result.getStageId()).isEqualTo(cancelledStage);
+        var stored = profiles.findById(profile.getId()).orElseThrow();
+        assertThat(stored.getClosedAt()).isNotNull();
+        assertThat(stored.getUpdatedBy()).isEqualTo(profile.getCounselorId());
+        assertThat(countStatusHistory(profile.getId())).isEqualTo(2);
+        assertThat(countHistory(profile.getId())).isEqualTo(2);
+        assertThat(jdbc.queryForObject("""
+                select reason from stage_history
+                where student_profile_id = ? and to_stage_id = ?
+                """, String.class, profile.getId(), cancelledStage)).isEqualTo("Gia đình xin hủy");
+    }
+
+    @Test
+    void failureAfterFlushRollsBackCancellationAndBothHistories() {
+        var profile = createProfile();
+        loginForUpdate(profile.getCounselorId());
+        // Test không có transaction bao ngoài: lỗi sau flush phải rollback giao dịch của service.
+        doThrow(new IllegalStateException("Simulated cancellation response failure"))
+                .when(mapper).toResponse(any(StudentProfile.class));
+
+        assertThatThrownBy(() -> statusService.cancel(profile.getId(), cancelRequest(profile)))
+                .isInstanceOf(IllegalStateException.class);
+
+        var stored = profiles.findById(profile.getId()).orElseThrow();
+        assertThat(stored.getStatus()).isEqualTo(StudentProfileStatus.OPEN);
+        assertThat(stored.getStageId()).isEqualTo(profile.getStageId());
+        assertThat(stored.getClosedAt()).isNull();
+        assertThat(countStatusHistory(profile.getId())).isEqualTo(1);
+        assertThat(countHistory(profile.getId())).isEqualTo(1);
+    }
+
+    @Test
+    @Timeout(30)
+    void simultaneousCancellationsDoNotDuplicateHistories() throws Exception {
+        var profile = createProfile();
+        var ready = new CountDownLatch(2);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var first = executor.submit(() -> updateAfterBothReady(profile, ready,
+                    () -> statusService.cancel(profile.getId(), cancelRequest(profile))));
+            var second = executor.submit(() -> updateAfterBothReady(profile, ready,
+                    () -> statusService.cancel(profile.getId(), cancelRequest(profile))));
+            assertThat(List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS)))
+                    .containsExactly("OK", "OK");
+            var stored = profiles.findById(profile.getId()).orElseThrow();
+            assertThat(stored.getStatus()).isEqualTo(StudentProfileStatus.CANCELLED);
+            assertThat(stored.getStageId()).isEqualTo(targetStage(profile.getPipelineId(), "CANCELLED"));
+            assertThat(stored.getClosedAt()).isNotNull();
+            assertThat(countStatusHistory(profile.getId())).isEqualTo(2);
+            assertThat(countHistory(profile.getId())).isEqualTo(2);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    @Timeout(30)
+    void cancellationAndStageMoveUseSameLockAndPreserveTerminalState() throws Exception {
+        var profile = createProfile();
+        UUID translation = targetStage(profile.getPipelineId(), "TRANSLATION");
+        var ready = new CountDownLatch(2);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var cancel = executor.submit(() -> updateAfterBothReady(profile, ready,
+                    () -> statusService.cancel(profile.getId(), cancelRequest(profile))));
+            var move = executor.submit(() -> updateAfterBothReady(profile, ready,
+                    () -> stageService.updateStage(profile.getId(), change(profile.getStageId(), translation))));
+            String cancelResult = cancel.get(20, TimeUnit.SECONDS);
+            String moveResult = move.get(20, TimeUnit.SECONDS);
+            var stored = profiles.findById(profile.getId()).orElseThrow();
+
+            // Luồng thắng khóa trước quyết định dữ liệu mới; luồng sau phải kiểm tra lại.
+            if ("OK".equals(cancelResult)) {
+                assertThat(moveResult).isEqualTo(ErrorCode.PROFILE_NOT_MODIFIABLE.name());
+                assertThat(stored.getStatus()).isEqualTo(StudentProfileStatus.CANCELLED);
+                assertThat(stored.getStageId()).isEqualTo(targetStage(profile.getPipelineId(), "CANCELLED"));
+                assertThat(stored.getClosedAt()).isNotNull();
+                assertThat(countStatusHistory(profile.getId())).isEqualTo(2);
+            } else {
+                assertThat(cancelResult).isEqualTo(ErrorCode.CONCURRENT_MODIFICATION.name());
+                assertThat(moveResult).isEqualTo("OK");
+                assertThat(stored.getStatus()).isEqualTo(StudentProfileStatus.OPEN);
+                assertThat(stored.getStageId()).isEqualTo(translation);
+                assertThat(stored.getClosedAt()).isNull();
+                assertThat(countStatusHistory(profile.getId())).isEqualTo(1);
+            }
+            assertThat(countHistory(profile.getId())).isEqualTo(2);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private StudentProfileStatusCancelRequest cancelRequest(StudentProfileResponse profile) {
+        var request = new StudentProfileStatusCancelRequest();
+        request.setExpectedStatus(StudentProfileStatus.OPEN);
+        request.setExpectedStageId(UUID.fromString(profile.getStageId().toString()));
+        request.setReason("  Gia đình xin hủy  ");
+        return request;
     }
 
     private String updateAfterBothReady(StudentProfileResponse profile, CountDownLatch ready, Runnable action)
