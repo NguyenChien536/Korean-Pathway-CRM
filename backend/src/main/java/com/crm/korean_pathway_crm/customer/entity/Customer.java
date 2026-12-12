@@ -27,6 +27,10 @@ public class Customer {
     @Column(name = "customer_number", nullable = false, unique = true, length = 50, updatable = false)
     private String customerNumber;
 
+    // Counselor tiếp tục chăm sóc sau khi convert, độc lập với người tạo bản ghi.
+    @Column(name = "assigned_to")
+    private UUID assignedTo;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     @Builder.Default

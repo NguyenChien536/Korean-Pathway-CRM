@@ -32,7 +32,9 @@ Client không quyết định personId, customerId, status, convertedBy hoặc c
 
 Thông tin hợp đồng do người có quyền xác nhận sau khi kiểm tra giấy tờ.
 Đây là ghi nhận hợp đồng đã ký ngoài hệ thống, không phải dịch vụ ký số hoặc tự xác minh chữ ký.
-Chưa tạo Student Profile, invoice/payment hoặc mở API quản lý Customer/Contract trong phần nền tảng này.
+Chưa tạo Student Profile hoặc invoice/payment. Đã có API xem chi tiết Customer
+`GET /api/v1/customers/{customerId}` (xem CUSTOMER_DETAIL.md); chưa có API sửa Customer/quản lý Contract.
+Customer kế thừa counselor của Lead vào assigned_to, độc lập với người bấm convert.
 
 ## Retry và dữ liệu cũ
 
