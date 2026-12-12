@@ -28,6 +28,32 @@ public enum ErrorCode {
     ROLE_CODE_ALREADY_EXISTS(2004, "Mã vai trò đã tồn tại", HttpStatus.CONFLICT),
     SYSTEM_ROLE_PROTECTED(2005, "Không thể xóa hoặc ngừng hoạt động vai trò hệ thống", HttpStatus.CONFLICT),
     ROLE_CODE_IMMUTABLE(2006, "Không thể thay đổi mã vai trò đã tạo", HttpStatus.CONFLICT),
+    SYSTEM_ADMIN_PERMISSIONS_PROTECTED(2007, "Không được thay đổi bộ quyền của vai trò quản trị hệ thống", HttpStatus.CONFLICT),
+
+    PERMISSION_CODE_NOT_FOUND(3001, "Một hoặc nhiều mã quyền không tồn tại", HttpStatus.BAD_REQUEST),
+
+    PERSON_NOT_FOUND(4001, "Không tìm thấy người liên hệ", HttpStatus.NOT_FOUND),
+    LEAD_SOURCE_NOT_FOUND(4002, "Không tìm thấy nguồn Lead đang hoạt động", HttpStatus.NOT_FOUND),
+    LEAD_PIPELINE_NOT_CONFIGURED(4003, "Chưa cấu hình pipeline mặc định cho Lead", HttpStatus.INTERNAL_SERVER_ERROR),
+    LEAD_INITIAL_STAGE_NOT_CONFIGURED(4004, "Chưa cấu hình giai đoạn đầu cho Lead", HttpStatus.INTERNAL_SERVER_ERROR),
+    INVALID_PHONE(4005, "Số điện thoại không hợp lệ", HttpStatus.BAD_REQUEST),
+    PERSON_CONFIRMATION_REQUIRED(4006, "Cần xác nhận người liên hệ trùng tên và số điện thoại", HttpStatus.CONFLICT),
+    PERSON_CONFIRMATION_INVALID(4007, "Lựa chọn xác nhận người liên hệ không hợp lệ", HttpStatus.BAD_REQUEST),
+    LEAD_NOT_FOUND(4010, "Không tìm thấy Lead", HttpStatus.NOT_FOUND),
+    LEAD_NOT_MODIFIABLE(4011, "Chỉ có thể cập nhật Lead đang mở", HttpStatus.CONFLICT),
+    LEAD_ALREADY_OPEN(4012, "Người liên hệ đã có Lead đang mở", HttpStatus.CONFLICT),
+    PERSON_ALREADY_CUSTOMER(4013, "Người liên hệ đã là khách hàng", HttpStatus.CONFLICT),
+    LEAD_ASSIGNEE_INELIGIBLE(4014, "Người được giao phải là counselor đang hoạt động", HttpStatus.CONFLICT),
+    LEAD_ACTIVITY_NOT_ALLOWED(4015, "Chỉ có thể ghi tương tác cho Lead đang mở", HttpStatus.CONFLICT),
+
+    LEAD_STAGE_UNAVAILABLE(4016, "Stage phải đang hoạt động, thuộc đúng pipeline và chưa kết thúc", HttpStatus.CONFLICT),
+    LEAD_PIPELINE_UNAVAILABLE(4017, "Pipeline của Lead không khả dụng", HttpStatus.CONFLICT),
+    LEAD_CONVERSION_CONFLICT(4018, "Lead đã được chuyển đổi hoặc yêu cầu gửi lại không khớp", HttpStatus.CONFLICT),
+    LEAD_CONVERSION_STAGE_UNAVAILABLE(4019, "Chưa cấu hình stage WON đang hoạt động cho pipeline của Lead", HttpStatus.CONFLICT),
+    CONTRACT_NUMBER_ALREADY_EXISTS(5001, "Số hợp đồng đã được sử dụng", HttpStatus.CONFLICT),
+    CONTRACT_SIGNED_AT_INVALID(5002, "Thời điểm ký hợp đồng không được nằm trong tương lai", HttpStatus.BAD_REQUEST),
+
+    CUSTOMER_NOT_FOUND(6001, "Không tìm thấy khách hàng", HttpStatus.NOT_FOUND),
 
     RESOURCE_NOT_FOUND(9000, "Không tìm thấy tài nguyên yêu cầu", HttpStatus.NOT_FOUND),
     METHOD_NOT_ALLOWED(9001, "Phương thức HTTP không được hỗ trợ", HttpStatus.METHOD_NOT_ALLOWED),
