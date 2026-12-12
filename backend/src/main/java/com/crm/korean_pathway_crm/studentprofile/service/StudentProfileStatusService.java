@@ -1,0 +1,92 @@
+package com.crm.korean_pathway_crm.studentprofile.service;
+
+import com.crm.korean_pathway_crm.common.security.CurrentActorService;
+import com.crm.korean_pathway_crm.customer.security.CustomerAccessPolicy;
+import com.crm.korean_pathway_crm.exception.AppException;
+import com.crm.korean_pathway_crm.exception.ErrorCode;
+import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileStatusUpdateRequest;
+import com.crm.korean_pathway_crm.studentprofile.dto.response.StudentProfileResponse;
+import com.crm.korean_pathway_crm.studentprofile.entity.StudentProfile;
+import com.crm.korean_pathway_crm.studentprofile.entity.StudentProfileStatusHistory;
+import com.crm.korean_pathway_crm.studentprofile.enums.StudentProfileStatus;
+import com.crm.korean_pathway_crm.studentprofile.mapper.StudentProfileMapper;
+import com.crm.korean_pathway_crm.studentprofile.repository.StudentProfileRepository;
+import com.crm.korean_pathway_crm.studentprofile.repository.StudentProfileStatusHistoryRepository;
+import com.crm.korean_pathway_crm.user.entity.User;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.UUID;
+
+@Service
+@RequiredArgsConstructor
+public class StudentProfileStatusService {
+    private final StudentProfileRepository profileRepository;
+    private final StudentProfileStatusHistoryRepository historyRepository;
+    private final CurrentActorService currentActorService;
+    private final CustomerAccessPolicy accessPolicy;
+    private final StudentProfileMapper mapper;
+
+    @Transactional
+    @PreAuthorize("hasAuthority('PROFILES.UPDATE')")
+    public StudentProfileResponse updateStatus(UUID profileId, StudentProfileStatusUpdateRequest request) {
+        validateRequest(profileId, request);
+        User actor = currentActorService.requireCurrentActor();
+        // Dùng chung khóa với API đổi stage để hai luồng không ghi đè trạng thái của nhau.
+        StudentProfile profile = profileRepository.findForStageUpdate(profileId)
+                .orElseThrow(() -> new AppException(ErrorCode.PROFILE_NOT_FOUND));
+        ensureAccessible(profile, actor);
+
+        // Hồ sơ đã kết thúc cần nghiệp vụ mở lại riêng. API này chỉ xử lý OPEN và ON_HOLD.
+        if (!isOpenOrOnHold(profile.getStatus()) || !isOpenOrOnHold(request.getTargetStatus())
+                || !isOpenOrOnHold(request.getExpectedStatus())) {
+            throw new AppException(ErrorCode.PROFILE_STATUS_TRANSITION_NOT_ALLOWED);
+        }
+        String reason = request.getReason() == null ? null : request.getReason().strip();
+        if (request.getTargetStatus() == StudentProfileStatus.ON_HOLD
+                && (reason == null || reason.isEmpty())) {
+            throw new AppException(ErrorCode.PROFILE_HOLD_REASON_REQUIRED);
+        }
+
+        // Đã đạt trạng thái đích thì trả thành công, kể cả request gửi lại sau khi phản hồi bị mất.
+        // Đây là thao tác đặt trạng thái. Không tạo thêm history hoặc đổi audit khi không có thay đổi.
+        if (profile.getStatus() == request.getTargetStatus()) {
+            return mapper.toResponse(profile);
+        }
+        if (profile.getStatus() != request.getExpectedStatus()) {
+            throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
+        }
+
+        historyRepository.save(StudentProfileStatusHistory.builder()
+                .studentProfileId(profile.getId()).fromStatus(profile.getStatus())
+                .toStatus(request.getTargetStatus()).changedBy(actor.getId())
+                .reason(reason == null || reason.isEmpty() ? null : reason).build());
+        profile.setStatus(request.getTargetStatus());
+        profile.setClosedAt(null);
+        profile.setUpdatedBy(actor.getId());
+        // Giữ stage và openedAt để tiếp tục đúng công việc đang dở. Lỗi ghi sẽ rollback cả history.
+        profileRepository.saveAndFlush(profile);
+        return mapper.toResponse(profile);
+    }
+
+    private void validateRequest(UUID profileId, StudentProfileStatusUpdateRequest request) {
+        if (profileId == null || request == null || request.getExpectedStatus() == null
+                || request.getTargetStatus() == null
+                || (request.getReason() != null && request.getReason().length() > 1000)) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+    }
+
+    private void ensureAccessible(StudentProfile profile, User actor) {
+        if (profile.getDeletedAt() != null
+                || (!accessPolicy.canAccessAll(actor) && !actor.getId().equals(profile.getCounselorId()))) {
+            throw new AppException(ErrorCode.PROFILE_NOT_FOUND);
+        }
+    }
+
+    private boolean isOpenOrOnHold(StudentProfileStatus status) {
+        return status == StudentProfileStatus.OPEN || status == StudentProfileStatus.ON_HOLD;
+    }
+}

@@ -54,6 +54,17 @@ public enum ErrorCode {
     CONTRACT_SIGNED_AT_INVALID(5002, "Thời điểm ký hợp đồng không được nằm trong tương lai", HttpStatus.BAD_REQUEST),
 
     CUSTOMER_NOT_FOUND(6001, "Không tìm thấy khách hàng", HttpStatus.NOT_FOUND),
+    CUSTOMER_NOT_ELIGIBLE_FOR_PROFILE(6002, "Chỉ có thể mở hồ sơ cho khách hàng đang hoạt động", HttpStatus.CONFLICT),
+
+    PROFILE_PIPELINE_NOT_CONFIGURED(7001, "Chưa cấu hình pipeline mặc định cho hồ sơ du học", HttpStatus.INTERNAL_SERVER_ERROR),
+    PROFILE_INITIAL_STAGE_NOT_CONFIGURED(7002, "Chưa cấu hình giai đoạn đầu cho hồ sơ du học", HttpStatus.INTERNAL_SERVER_ERROR),
+    VISA_TYPE_UNAVAILABLE(7003, "Loại visa không tồn tại hoặc đã ngừng hoạt động", HttpStatus.BAD_REQUEST),
+    PROFILE_NOT_FOUND(7004, "Không tìm thấy hồ sơ du học", HttpStatus.NOT_FOUND),
+    PROFILE_NOT_MODIFIABLE(7005, "Chỉ có thể chuyển giai đoạn hồ sơ đang mở", HttpStatus.CONFLICT),
+    PROFILE_STAGE_UNAVAILABLE(7006, "Giai đoạn phải đang hoạt động, thuộc đúng pipeline hồ sơ và chưa kết thúc", HttpStatus.CONFLICT),
+    PROFILE_PIPELINE_UNAVAILABLE(7007, "Pipeline của hồ sơ không khả dụng", HttpStatus.CONFLICT),
+    PROFILE_STATUS_TRANSITION_NOT_ALLOWED(7008, "Chỉ hỗ trợ tạm dừng và tiếp tục hồ sơ chưa kết thúc", HttpStatus.CONFLICT),
+    PROFILE_HOLD_REASON_REQUIRED(7009, "Cần nhập lý do tạm dừng hồ sơ", HttpStatus.BAD_REQUEST),
 
     RESOURCE_NOT_FOUND(9000, "Không tìm thấy tài nguyên yêu cầu", HttpStatus.NOT_FOUND),
     METHOD_NOT_ALLOWED(9001, "Phương thức HTTP không được hỗ trợ", HttpStatus.METHOD_NOT_ALLOWED),
