@@ -1,22 +1,25 @@
-name: PostgreSQL migration and conversion tests
+name: Backend CI
 
 on:
   push:
     branches:
-      - develop
-      - main
+      - '**'
+
   pull_request:
     branches:
       - develop
       - main
+
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  flyway-migration:
+  build-and-test:
+    name: Backend verify
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     services:
       postgres:
@@ -50,6 +53,15 @@ jobs:
           cache: maven
           cache-dependency-path: backend/pom.xml
 
-      - name: Verify Flyway schema and Lead conversion on PostgreSQL
+      - name: Build and verify backend
         working-directory: backend
-        run: bash ./mvnw -B -Dtest=FlywayMigrationSmokeTest,LeadConversionPostgresIntegrationTest test
+        run: bash ./mvnw -B verify
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-test-reports
+          path: backend/target/surefire-reports/
+          if-no-files-found: warn
+          retention-days: 7
