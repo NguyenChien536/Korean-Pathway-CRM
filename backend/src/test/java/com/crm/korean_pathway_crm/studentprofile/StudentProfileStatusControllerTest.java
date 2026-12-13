@@ -37,7 +37,7 @@ class StudentProfileStatusControllerTest {
         mvc.perform(patch("/api/v1/student-profiles/{id}/complete", id)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"expectedStatus":"OPEN","expectedStageId":"%s","reason":"Đã xác nhận bay"}
+                                {"expectedVersion":0,"expectedStatus":"OPEN","expectedStageId":"%s","reason":"Đã xác nhận bay"}
                                 """.formatted(stage)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result.status").value("COMPLETED"))
@@ -55,15 +55,17 @@ class StudentProfileStatusControllerTest {
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
         UUID id = UUID.randomUUID();
         UUID stage = UUID.randomUUID();
-        String valid = "{\"expectedStatus\":\"OPEN\",\"expectedStageId\":\"" + stage + "\"}";
+        String valid = "{\"expectedVersion\":0,\"expectedStatus\":\"OPEN\",\"expectedStageId\":\"" + stage + "\"}";
         mvc.perform(patch("/api/v1/student-profiles/{id}/complete", id)
                         .contentType(MediaType.APPLICATION_JSON).content(valid))
                 .andExpect(status().isOk());
         verify(service).complete(eq(id), argThat(request -> request.getReason() == null));
         clearInvocations(service);
-        for (String invalid : new String[] {"{}", "{\"expectedStatus\":\"OPEN\"}",
+        for (String invalid : new String[] {"{}", "{\"expectedVersion\":0,\"expectedStatus\":\"OPEN\"}",
+                valid.replace("\"expectedVersion\":0,", ""),
+                valid.replace("\"expectedVersion\":0", "\"expectedVersion\":-1"),
                 valid.replace("OPEN", "UNKNOWN"), valid.replace(stage.toString(), "bad-uuid"),
-                "{\"expectedStageId\":\"" + stage + "\"}",
+                "{\"expectedVersion\":0,\"expectedStageId\":\"" + stage + "\"}",
                 valid.substring(0, valid.length() - 1) + ",\"reason\":\"" + "x".repeat(1001) + "\"}"}) {
             mvc.perform(patch("/api/v1/student-profiles/{id}/complete", id)
                             .contentType(MediaType.APPLICATION_JSON).content(invalid))
@@ -83,7 +85,7 @@ class StudentProfileStatusControllerTest {
             doThrow(new AppException(error)).when(service).complete(any(), any());
             mvc.perform(patch("/api/v1/student-profiles/{id}/complete", UUID.randomUUID())
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"expectedStatus\":\"OPEN\",\"expectedStageId\":\"" + UUID.randomUUID() + "\"}"))
+                            .content("{\"expectedVersion\":0,\"expectedStatus\":\"OPEN\",\"expectedStageId\":\"" + UUID.randomUUID() + "\"}"))
                     .andExpect(status().is(error.getHttpStatus().value()))
                     .andExpect(jsonPath("$.code").value(error.getCode()));
         }
@@ -101,7 +103,7 @@ class StudentProfileStatusControllerTest {
         mvc.perform(patch("/api/v1/student-profiles/{id}/status", id)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"expectedStatus":"OPEN","targetStatus":"ON_HOLD","reason":"Chờ giấy tờ"}
+                                {"expectedVersion":0,"expectedStatus":"OPEN","targetStatus":"ON_HOLD","reason":"Chờ giấy tờ"}
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result.id").value(id.toString()))
@@ -117,9 +119,9 @@ class StudentProfileStatusControllerTest {
         var service = mock(StudentProfileStatusService.class);
         var mvc = MockMvcBuilders.standaloneSetup(new StudentProfileStatusController(service))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
-        for (String body : new String[] {"{}", "{\"expectedStatus\":\"OPEN\"}", "{\"targetStatus\":\"ON_HOLD\"}",
-                "{\"expectedStatus\":\"OPEN\",\"targetStatus\":\"UNKNOWN\"}",
-                "{\"expectedStatus\":\"OPEN\",\"targetStatus\":\"ON_HOLD\",\"reason\":\"" + "x".repeat(1001) + "\"}"}) {
+        for (String body : new String[] {"{}", "{\"expectedVersion\":0,\"expectedStatus\":\"OPEN\"}", "{\"targetStatus\":\"ON_HOLD\"}",
+                "{\"expectedVersion\":0,\"expectedStatus\":\"OPEN\",\"targetStatus\":\"UNKNOWN\"}",
+                "{\"expectedVersion\":0,\"expectedStatus\":\"OPEN\",\"targetStatus\":\"ON_HOLD\",\"reason\":\"" + "x".repeat(1001) + "\"}"}) {
             mvc.perform(patch("/api/v1/student-profiles/{id}/status", UUID.randomUUID())
                             .contentType(MediaType.APPLICATION_JSON).content(body))
                     .andExpect(status().isBadRequest());
@@ -141,7 +143,7 @@ class StudentProfileStatusControllerTest {
         mvc.perform(patch("/api/v1/student-profiles/{id}/cancel", id)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"expectedStatus":"OPEN","expectedStageId":"%s","reason":"Gia đình xin hủy"}
+                                {"expectedVersion":0,"expectedStatus":"OPEN","expectedStageId":"%s","reason":"Gia đình xin hủy"}
                                 """.formatted(stageId)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result.id").value(id.toString()))
@@ -158,13 +160,13 @@ class StudentProfileStatusControllerTest {
         var mvc = MockMvcBuilders.standaloneSetup(new StudentProfileStatusController(service))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
         String valid = """
-                {"expectedStatus":"OPEN","expectedStageId":"%s","reason":"Gia đình xin hủy"}
+                {"expectedVersion":0,"expectedStatus":"OPEN","expectedStageId":"%s","reason":"Gia đình xin hủy"}
                 """.formatted(UUID.randomUUID());
         for (String body : new String[] {
                 "{}",
                 valid.replace("\"OPEN\"", "null"),
                 valid.replace("\"OPEN\"", "\"UNKNOWN\""),
-                "{\"expectedStatus\":\"OPEN\",\"reason\":\"Gia đình xin hủy\"}",
+                "{\"expectedVersion\":0,\"expectedStatus\":\"OPEN\",\"reason\":\"Gia đình xin hủy\"}",
                 valid.replace("Gia đình xin hủy", "   "),
                 valid.replace("\"Gia đình xin hủy\"", "null"),
                 valid.replace("Gia đình xin hủy", "x".repeat(1001))}) {
@@ -184,7 +186,7 @@ class StudentProfileStatusControllerTest {
         mvc.perform(patch("/api/v1/student-profiles/{id}/cancel", UUID.randomUUID())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"expectedStatus":"OPEN","expectedStageId":"%s","reason":"Gia đình xin hủy"}
+                                {"expectedVersion":0,"expectedStatus":"OPEN","expectedStageId":"%s","reason":"Gia đình xin hủy"}
                                 """.formatted(UUID.randomUUID())))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value(ErrorCode.CONCURRENT_MODIFICATION.getCode()));
@@ -198,7 +200,7 @@ class StudentProfileStatusControllerTest {
         when(service.updateStatus(any(), any())).thenThrow(new AppException(ErrorCode.PROFILE_HOLD_REASON_REQUIRED));
         mvc.perform(patch("/api/v1/student-profiles/{id}/status", UUID.randomUUID())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"expectedStatus\":\"OPEN\",\"targetStatus\":\"ON_HOLD\"}"))
+                        .content("{\"expectedVersion\":0,\"expectedStatus\":\"OPEN\",\"targetStatus\":\"ON_HOLD\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(7009));
     }

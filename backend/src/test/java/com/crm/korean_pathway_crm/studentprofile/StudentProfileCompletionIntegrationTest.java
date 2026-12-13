@@ -165,6 +165,7 @@ class StudentProfileCompletionIntegrationTest {
         var request = completeRequest();
         UUID translation = addStage("TRANSLATION", "OPEN", false, "ACTIVE");
         var move = new StudentProfileStageUpdateRequest();
+        move.setExpectedVersion(0L);
         move.setExpectedStageId(profile.getStageId());
         move.setTargetStageId(translation);
         stageService.updateStage(profile.getId(), move);
@@ -182,6 +183,7 @@ class StudentProfileCompletionIntegrationTest {
     @Test
     void heldProfileMustResumeBeforeCompletion() {
         var hold = new StudentProfileStatusUpdateRequest();
+        hold.setExpectedVersion(0L);
         hold.setExpectedStatus(StudentProfileStatus.OPEN);
         hold.setTargetStatus(StudentProfileStatus.ON_HOLD);
         hold.setReason("Chờ xác nhận");
@@ -211,16 +213,19 @@ class StudentProfileCompletionIntegrationTest {
     void completedProfileCannotBeMovedHeldOrCancelled() {
         statusService.complete(profile.getId(), completeRequest());
         var move = new StudentProfileStageUpdateRequest();
+        move.setExpectedVersion(0L);
         move.setExpectedStageId(departedStageId);
         move.setTargetStageId(profile.getStageId());
         assertError(ErrorCode.PROFILE_NOT_MODIFIABLE, () -> stageService.updateStage(profile.getId(), move));
         var hold = new StudentProfileStatusUpdateRequest();
+        hold.setExpectedVersion(0L);
         hold.setExpectedStatus(StudentProfileStatus.OPEN);
         hold.setTargetStatus(StudentProfileStatus.ON_HOLD);
         hold.setReason("Tạm dừng");
         assertError(ErrorCode.PROFILE_STATUS_TRANSITION_NOT_ALLOWED,
                 () -> statusService.updateStatus(profile.getId(), hold));
         var cancel = new StudentProfileStatusCancelRequest();
+        cancel.setExpectedVersion(0L);
         cancel.setExpectedStatus(StudentProfileStatus.OPEN);
         cancel.setExpectedStageId(departedStageId);
         cancel.setReason("Xin hủy");
@@ -305,8 +310,103 @@ class StudentProfileCompletionIntegrationTest {
         assertThat(count("stage_history")).isEqualTo(1);
     }
 
+    @Test
+    void oldRequestsCannotMutateProfileAfterStageMovesAwayAndBack() {
+        var oldComplete = completeRequest();
+        UUID translation = addStage("TRANSLATION", "OPEN", false, "ACTIVE");
+        var oldMove = new StudentProfileStageUpdateRequest();
+        oldMove.setExpectedVersion(profile.getVersion());
+        oldMove.setExpectedStageId(profile.getStageId());
+        oldMove.setTargetStageId(translation);
+        var moved = stageService.updateStage(profile.getId(), oldMove);
+        var back = new StudentProfileStageUpdateRequest();
+        back.setExpectedVersion(moved.getVersion());
+        back.setExpectedStageId(translation);
+        back.setTargetStageId(profile.getStageId());
+        var returned = stageService.updateStage(profile.getId(), back);
+
+        // Status/stage lại giống lúc đầu, nhưng version đã thay đổi nên màn hình cũ vẫn phải bị từ chối.
+        assertThat(profile.getVersion()).isZero();
+        assertThat(returned.getVersion()).isEqualTo(2L);
+        assertError(ErrorCode.CONCURRENT_MODIFICATION,
+                () -> statusService.complete(profile.getId(), oldComplete));
+        assertError(ErrorCode.CONCURRENT_MODIFICATION,
+                () -> stageService.updateStage(profile.getId(), oldMove));
+        var oldCancel = new StudentProfileStatusCancelRequest();
+        oldCancel.setExpectedVersion(profile.getVersion());
+        oldCancel.setExpectedStatus(StudentProfileStatus.OPEN);
+        oldCancel.setExpectedStageId(profile.getStageId());
+        oldCancel.setReason("Yêu cầu từ màn hình cũ");
+        assertError(ErrorCode.CONCURRENT_MODIFICATION,
+                () -> statusService.cancel(profile.getId(), oldCancel));
+        var oldHold = new StudentProfileStatusUpdateRequest();
+        oldHold.setExpectedVersion(profile.getVersion());
+        oldHold.setExpectedStatus(StudentProfileStatus.OPEN);
+        oldHold.setTargetStatus(StudentProfileStatus.ON_HOLD);
+        oldHold.setReason("Yêu cầu từ màn hình cũ");
+        assertError(ErrorCode.CONCURRENT_MODIFICATION,
+                () -> statusService.updateStatus(profile.getId(), oldHold));
+        assertThat(count("student_profile_status_history")).isEqualTo(1);
+        assertThat(count("stage_history")).isEqualTo(3);
+    }
+
+    @Test
+    void oldHoldReplayIsRejectedAfterAnotherHoldResumeCycle() {
+        var hold = new StudentProfileStatusUpdateRequest();
+        hold.setExpectedVersion(profile.getVersion());
+        hold.setExpectedStatus(StudentProfileStatus.OPEN);
+        hold.setTargetStatus(StudentProfileStatus.ON_HOLD);
+        hold.setReason("Chờ giấy tờ");
+        var paused = statusService.updateStatus(profile.getId(), hold);
+        var resume = new StudentProfileStatusUpdateRequest();
+        resume.setExpectedVersion(paused.getVersion());
+        resume.setExpectedStatus(StudentProfileStatus.ON_HOLD);
+        resume.setTargetStatus(StudentProfileStatus.OPEN);
+        var resumed = statusService.updateStatus(profile.getId(), resume);
+        var nextHold = new StudentProfileStatusUpdateRequest();
+        nextHold.setExpectedVersion(resumed.getVersion());
+        nextHold.setExpectedStatus(StudentProfileStatus.OPEN);
+        nextHold.setTargetStatus(StudentProfileStatus.ON_HOLD);
+        nextHold.setReason("Lý do tạm dừng mới");
+        var pausedAgain = statusService.updateStatus(profile.getId(), nextHold);
+
+        assertThat(pausedAgain.getVersion()).isEqualTo(3L);
+        assertError(ErrorCode.CONCURRENT_MODIFICATION, () -> statusService.updateStatus(profile.getId(), hold));
+        assertThat(count("student_profile_status_history")).isEqualTo(4);
+        assertThat(count("stage_history")).isEqualTo(1);
+    }
+
+    @Test
+    void allProfileMutationsRequireNonNegativeVersion() {
+        for (Long version : new Long[] {null, -1L}) {
+            var complete = completeRequest();
+            complete.setExpectedVersion(version);
+            assertError(ErrorCode.INVALID_REQUEST, () -> statusService.complete(profile.getId(), complete));
+            var cancel = new StudentProfileStatusCancelRequest();
+            cancel.setExpectedVersion(version);
+            cancel.setExpectedStatus(StudentProfileStatus.OPEN);
+            cancel.setExpectedStageId(profile.getStageId());
+            cancel.setReason("Xin hủy");
+            assertError(ErrorCode.INVALID_REQUEST, () -> statusService.cancel(profile.getId(), cancel));
+            var hold = new StudentProfileStatusUpdateRequest();
+            hold.setExpectedVersion(version);
+            hold.setExpectedStatus(StudentProfileStatus.OPEN);
+            hold.setTargetStatus(StudentProfileStatus.ON_HOLD);
+            hold.setReason("Chờ giấy tờ");
+            assertError(ErrorCode.INVALID_REQUEST, () -> statusService.updateStatus(profile.getId(), hold));
+            var move = new StudentProfileStageUpdateRequest();
+            move.setExpectedVersion(version);
+            move.setExpectedStageId(profile.getStageId());
+            move.setTargetStageId(profile.getStageId());
+            assertError(ErrorCode.INVALID_REQUEST, () -> stageService.updateStage(profile.getId(), move));
+        }
+        assertThat(count("student_profile_status_history")).isEqualTo(1);
+        assertThat(count("stage_history")).isEqualTo(1);
+    }
+
     private StudentProfileStatusCompleteRequest completeRequest() {
         var request = new StudentProfileStatusCompleteRequest();
+        request.setExpectedVersion(0L);
         request.setExpectedStatus(StudentProfileStatus.OPEN);
         // Một UUID object khác nhưng có cùng giá trị phải được chấp nhận.
         request.setExpectedStageId(UUID.fromString(profile.getStageId().toString()));

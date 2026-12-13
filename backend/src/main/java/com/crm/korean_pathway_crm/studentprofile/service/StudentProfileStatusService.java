@@ -43,6 +43,7 @@ public class StudentProfileStatusService {
     private final StageHistoryRepository stageHistoryRepository;
     private final PipelineRepository pipelineRepository;
     private final PipelineStageRepository stageRepository;
+    private final StudentProfileVersionPolicy versionPolicy;
 
     @Transactional
     @PreAuthorize("hasAuthority('PROFILES.UPDATE')")
@@ -68,8 +69,10 @@ public class StudentProfileStatusService {
         // Đã đạt trạng thái đích thì trả thành công, kể cả request gửi lại sau khi phản hồi bị mất.
         // Đây là thao tác đặt trạng thái. Không tạo thêm history hoặc đổi audit khi không có thay đổi.
         if (profile.getStatus() == request.getTargetStatus()) {
+            versionPolicy.requireCurrentOrImmediateRetry(profile, request.getExpectedVersion());
             return mapper.toResponse(profile);
         }
+        versionPolicy.requireCurrent(profile, request.getExpectedVersion());
         if (profile.getStatus() != request.getExpectedStatus()) {
             throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
         }
@@ -92,6 +95,7 @@ public class StudentProfileStatusService {
         // Chỉ nhận yêu cầu hủy từ màn hình đang hiển thị hồ sơ OPEN hoặc ON_HOLD.
         if (profileId == null
                 || request == null
+                || request.getExpectedVersion() == null || request.getExpectedVersion() < 0
                 || request.getExpectedStatus() == null
                 || !isOpenOrOnHold(request.getExpectedStatus())
                 || request.getExpectedStageId() == null
@@ -111,6 +115,7 @@ public class StudentProfileStatusService {
 
         // Kiểm tra scope trước khi trả kết quả cũ. Gửi lại không đổi lý do, ngày đóng hoặc history.
         if (profile.getStatus() == StudentProfileStatus.CANCELLED) {
+            versionPolicy.requireCurrentOrImmediateRetry(profile, request.getExpectedVersion());
             return mapper.toResponse(profile);
         }
 
@@ -120,6 +125,7 @@ public class StudentProfileStatusService {
         }
 
         String reason = request.getReason().strip();
+        versionPolicy.requireCurrent(profile, request.getExpectedVersion());
 
         // Chỉ một trong hai giá trị thay đổi cũng cần người dùng xem lại trước khi hủy.
         // UUID phải so sánh theo giá trị vì object nhận từ request có thể là một instance khác.
@@ -176,6 +182,7 @@ public class StudentProfileStatusService {
     @PreAuthorize("hasAuthority('PROFILES.UPDATE')")
     public StudentProfileResponse complete(UUID profileId, StudentProfileStatusCompleteRequest request) {
         if (profileId == null || request == null || request.getExpectedStatus() != StudentProfileStatus.OPEN
+                || request.getExpectedVersion() == null || request.getExpectedVersion() < 0
                 || request.getExpectedStageId() == null
                 || (request.getReason() != null && request.getReason().length() > 1000)) {
             throw new AppException(ErrorCode.INVALID_REQUEST);
@@ -189,11 +196,13 @@ public class StudentProfileStatusService {
 
         // Gửi lại chỉ trả kết quả hiện có, không sửa ghi chú hoặc thời điểm hoàn tất.
         if (profile.getStatus() == StudentProfileStatus.COMPLETED) {
+            versionPolicy.requireCurrentOrImmediateRetry(profile, request.getExpectedVersion());
             return mapper.toResponse(profile);
         }
         if (profile.getStatus() != StudentProfileStatus.OPEN) {
             throw new AppException(ErrorCode.PROFILE_COMPLETE_NOT_ALLOWED);
         }
+        versionPolicy.requireCurrent(profile, request.getExpectedVersion());
         if (profile.getStatus() != request.getExpectedStatus()
                 || !profile.getStageId().equals(request.getExpectedStageId())) {
             throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
@@ -235,6 +244,7 @@ public class StudentProfileStatusService {
 
     private void validateRequest(UUID profileId, StudentProfileStatusUpdateRequest request) {
         if (profileId == null || request == null || request.getExpectedStatus() == null
+                || request.getExpectedVersion() == null || request.getExpectedVersion() < 0
                 || request.getTargetStatus() == null
                 || (request.getReason() != null && request.getReason().length() > 1000)) {
             throw new AppException(ErrorCode.INVALID_REQUEST);

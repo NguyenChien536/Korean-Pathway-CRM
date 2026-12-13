@@ -192,19 +192,24 @@ class StudentProfilePostgresIntegrationTest {
                     () -> statusService.updateStatus(profile.getId(), holdRequest())));
             var move = executor.submit(() -> updateAfterBothReady(profile, ready,
                     () -> stageService.updateStage(profile.getId(), change(profile.getStageId(), translation))));
-            assertThat(hold.get(20, TimeUnit.SECONDS)).isEqualTo("OK");
+            String holdResult = hold.get(20, TimeUnit.SECONDS);
             String moveResult = move.get(20, TimeUnit.SECONDS);
-            assertThat(moveResult).isIn("OK", ErrorCode.PROFILE_NOT_MODIFIABLE.name());
             var stored = profiles.findById(profile.getId()).orElseThrow();
-            assertThat(stored.getStatus()).isEqualTo(StudentProfileStatus.ON_HOLD);
             if ("OK".equals(moveResult)) {
+                assertThat(holdResult).isEqualTo(ErrorCode.CONCURRENT_MODIFICATION.name());
+                assertThat(stored.getStatus()).isEqualTo(StudentProfileStatus.OPEN);
                 assertThat(stored.getStageId()).isEqualTo(translation);
                 assertThat(countHistory(profile.getId())).isEqualTo(2);
+                assertThat(countStatusHistory(profile.getId())).isEqualTo(1);
             } else {
+                assertThat(holdResult).isEqualTo("OK");
+                assertThat(moveResult).isEqualTo(ErrorCode.PROFILE_NOT_MODIFIABLE.name());
+                assertThat(stored.getStatus()).isEqualTo(StudentProfileStatus.ON_HOLD);
                 assertThat(stored.getStageId()).isEqualTo(profile.getStageId());
                 assertThat(countHistory(profile.getId())).isEqualTo(1);
+                assertThat(countStatusHistory(profile.getId())).isEqualTo(2);
             }
-            assertThat(countStatusHistory(profile.getId())).isEqualTo(2);
+            assertThat(stored.getVersion()).isEqualTo(1L);
         } finally {
             executor.shutdownNow();
         }
@@ -443,8 +448,34 @@ class StudentProfilePostgresIntegrationTest {
         }
     }
 
+    @Test
+    void versionRejectsOldTerminalCommandsAfterMovingAwayAndBackOnPostgres() {
+        var profile = createProfile();
+        loginForUpdate(profile.getCounselorId());
+        UUID translation = targetStage(profile.getPipelineId(), "TRANSLATION");
+        var moved = stageService.updateStage(profile.getId(), change(profile.getStageId(), translation));
+        var back = change(translation, profile.getStageId());
+        back.setExpectedVersion(moved.getVersion());
+        var returned = stageService.updateStage(profile.getId(), back);
+
+        assertThat(returned.getVersion()).isEqualTo(2L);
+        assertThatThrownBy(() -> statusService.cancel(profile.getId(), cancelRequest(profile)))
+                .isInstanceOfSatisfying(AppException.class,
+                        error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.CONCURRENT_MODIFICATION));
+        assertThatThrownBy(() -> statusService.complete(profile.getId(), completeRequest(profile)))
+                .isInstanceOfSatisfying(AppException.class,
+                        error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.CONCURRENT_MODIFICATION));
+        var stored = profiles.findById(profile.getId()).orElseThrow();
+        assertThat(stored.getVersion()).isEqualTo(2L);
+        assertThat(stored.getStatus()).isEqualTo(StudentProfileStatus.OPEN);
+        assertThat(stored.getClosedAt()).isNull();
+        assertThat(countStatusHistory(profile.getId())).isEqualTo(1);
+        assertThat(countHistory(profile.getId())).isEqualTo(3);
+    }
+
     private StudentProfileStatusCompleteRequest completeRequest(StudentProfileResponse profile) {
         var request = new StudentProfileStatusCompleteRequest();
+        request.setExpectedVersion(0L);
         request.setExpectedStatus(StudentProfileStatus.OPEN);
         request.setExpectedStageId(UUID.fromString(profile.getStageId().toString()));
         return request;
@@ -452,6 +483,7 @@ class StudentProfilePostgresIntegrationTest {
 
     private StudentProfileStatusCancelRequest cancelRequest(StudentProfileResponse profile) {
         var request = new StudentProfileStatusCancelRequest();
+        request.setExpectedVersion(0L);
         request.setExpectedStatus(StudentProfileStatus.OPEN);
         request.setExpectedStageId(UUID.fromString(profile.getStageId().toString()));
         request.setReason("  Gia đình xin hủy  ");
@@ -475,6 +507,7 @@ class StudentProfilePostgresIntegrationTest {
 
     private StudentProfileStatusUpdateRequest holdRequest() {
         var request = new StudentProfileStatusUpdateRequest();
+        request.setExpectedVersion(0L);
         request.setExpectedStatus(StudentProfileStatus.OPEN);
         request.setTargetStatus(StudentProfileStatus.ON_HOLD);
         request.setReason("Chờ giấy tờ");
@@ -509,6 +542,7 @@ class StudentProfilePostgresIntegrationTest {
 
     private StudentProfileStageUpdateRequest change(UUID expected, UUID target) {
         var request = new StudentProfileStageUpdateRequest();
+        request.setExpectedVersion(0L);
         request.setExpectedStageId(expected);
         request.setTargetStageId(target);
         return request;

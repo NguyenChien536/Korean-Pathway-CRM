@@ -10,7 +10,7 @@ import java.util.UUID;
 
 @Getter
 @Setter
-public class StudentProfileStatusCompleteRequest {
+public class StudentProfileStatusCompleteRequest extends StudentProfileMutationRequest {
     // Trạng thái và giai đoạn đang hiển thị khi nhân viên xác nhận đã hoàn tất hồ sơ.
     @NotNull
     private StudentProfileStatus expectedStatus;
