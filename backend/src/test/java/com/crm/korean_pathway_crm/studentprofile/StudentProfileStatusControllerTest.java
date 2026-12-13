@@ -12,6 +12,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.UUID;
+import java.time.LocalDateTime;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -21,6 +22,73 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class StudentProfileStatusControllerTest {
+    @Test
+    void bindsCompletionAndReturnsServerClosingTime() throws Exception {
+        var service = mock(StudentProfileStatusService.class);
+        var mvc = MockMvcBuilders.standaloneSetup(new StudentProfileStatusController(service)).build();
+        UUID id = UUID.randomUUID();
+        UUID stage = UUID.randomUUID();
+        var result = new StudentProfileResponse();
+        result.setId(id);
+        result.setStatus(StudentProfileStatus.COMPLETED);
+        result.setClosedAt(LocalDateTime.of(2026, 12, 13, 10, 0));
+        when(service.complete(eq(id), any())).thenReturn(result);
+
+        mvc.perform(patch("/api/v1/student-profiles/{id}/complete", id)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"expectedStatus":"OPEN","expectedStageId":"%s","reason":"Đã xác nhận bay"}
+                                """.formatted(stage)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.result.closedAt").value("2026-12-13T10:00:00"));
+        verify(service).complete(eq(id), argThat(request ->
+                request.getExpectedStatus() == StudentProfileStatus.OPEN
+                        && stage.equals(request.getExpectedStageId())
+                        && "Đã xác nhận bay".equals(request.getReason())));
+    }
+
+    @Test
+    void completionAllowsOmittedReasonAndRejectsMalformedInputBeforeService() throws Exception {
+        var service = mock(StudentProfileStatusService.class);
+        var mvc = MockMvcBuilders.standaloneSetup(new StudentProfileStatusController(service))
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        UUID id = UUID.randomUUID();
+        UUID stage = UUID.randomUUID();
+        String valid = "{\"expectedStatus\":\"OPEN\",\"expectedStageId\":\"" + stage + "\"}";
+        mvc.perform(patch("/api/v1/student-profiles/{id}/complete", id)
+                        .contentType(MediaType.APPLICATION_JSON).content(valid))
+                .andExpect(status().isOk());
+        verify(service).complete(eq(id), argThat(request -> request.getReason() == null));
+        clearInvocations(service);
+        for (String invalid : new String[] {"{}", "{\"expectedStatus\":\"OPEN\"}",
+                valid.replace("OPEN", "UNKNOWN"), valid.replace(stage.toString(), "bad-uuid"),
+                "{\"expectedStageId\":\"" + stage + "\"}",
+                valid.substring(0, valid.length() - 1) + ",\"reason\":\"" + "x".repeat(1001) + "\"}"}) {
+            mvc.perform(patch("/api/v1/student-profiles/{id}/complete", id)
+                            .contentType(MediaType.APPLICATION_JSON).content(invalid))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void completionErrorsKeepHttpAndApplicationErrorContract() throws Exception {
+        var service = mock(StudentProfileStatusService.class);
+        var mvc = MockMvcBuilders.standaloneSetup(new StudentProfileStatusController(service))
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        for (ErrorCode error : new ErrorCode[] {ErrorCode.PROFILE_COMPLETE_NOT_ALLOWED,
+                ErrorCode.PROFILE_COMPLETE_STAGE_UNAVAILABLE, ErrorCode.CONCURRENT_MODIFICATION,
+                ErrorCode.PROFILE_NOT_FOUND}) {
+            doThrow(new AppException(error)).when(service).complete(any(), any());
+            mvc.perform(patch("/api/v1/student-profiles/{id}/complete", UUID.randomUUID())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"expectedStatus\":\"OPEN\",\"expectedStageId\":\"" + UUID.randomUUID() + "\"}"))
+                    .andExpect(status().is(error.getHttpStatus().value()))
+                    .andExpect(jsonPath("$.code").value(error.getCode()));
+        }
+    }
+
     @Test
     void bindsStatusRequestAndWrapsResponse() throws Exception {
         var service = mock(StudentProfileStatusService.class);

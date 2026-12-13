@@ -22,6 +22,7 @@ public class StudentProfileResponse {
     private String visaTypeCode;
     private StudentProfileStatus status;
     private LocalDateTime openedAt;
+    private LocalDateTime closedAt;
     private UUID createdBy;
     private LocalDateTime createdAt;
 }
