@@ -42,3 +42,6 @@ docs/
 
 # Workflow
 docs/CONTRIBUTING.md
+
+# Local AI Agent Skills
+.agents/
