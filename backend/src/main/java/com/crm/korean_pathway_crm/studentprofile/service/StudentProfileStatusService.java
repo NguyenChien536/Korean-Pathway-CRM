@@ -198,11 +198,14 @@ public class StudentProfileStatusService {
                 || !profile.getStageId().equals(request.getExpectedStageId())) {
             throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
         }
-
+        // Tìm pipeline mà hồ sơ đang sử dụng. Pipeline đó phải dành cho hồ sơ du học và còn hoạt động.
+        // Nếu không đáp ứng thì dừng thao tác.
         pipelineRepository.findById(profile.getPipelineId())
                 .filter(pipeline -> pipeline.getEntityType() == PipelineEntityType.STUDENT_PROFILE
                         && pipeline.getStatus() == CatalogStatus.ACTIVE)
                 .orElseThrow(() -> new AppException(ErrorCode.PROFILE_PIPELINE_UNAVAILABLE));
+        // Trong pipeline của hồ sơ, tìm stage có mã DEPARTED,
+        // thuộc nhóm kết thúc thành công, là stage kết thúc và còn hoạt động.
         PipelineStage departedStage = stageRepository.findByPipelineIdAndCodeAndCategoryAndTerminalTrueAndStatus(
                         profile.getPipelineId(), "DEPARTED", PipelineStageCategory.WON, CatalogStatus.ACTIVE)
                 .orElseThrow(() -> new AppException(ErrorCode.PROFILE_COMPLETE_STAGE_UNAVAILABLE));
@@ -210,9 +213,11 @@ public class StudentProfileStatusService {
         String reason = request.getReason() == null ? null : request.getReason().strip();
         reason = reason == null || reason.isEmpty() ? null : reason;
         // Lưu trạng thái và stage cũ trước khi chuyển hồ sơ sang kết thúc thành công.
+        // Ai đã chuyển trạng thái xử lý của hồ sơ từ gì sang gì, khi nào, với ghi chú nào?
         historyRepository.save(StudentProfileStatusHistory.builder()
                 .studentProfileId(profile.getId()).fromStatus(profile.getStatus())
                 .toStatus(StudentProfileStatus.COMPLETED).changedBy(actor.getId()).reason(reason).build());
+        // Hồ sơ đã di chuyển từ bước nào sang bước nào trong quy trình?
         stageHistoryRepository.save(StageHistory.builder()
                 .pipelineId(profile.getPipelineId()).studentProfileId(profile.getId())
                 .fromStageId(profile.getStageId()).toStageId(departedStage.getId())
