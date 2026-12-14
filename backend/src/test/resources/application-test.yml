@@ -22,3 +22,4 @@ jwt:
   issuer: crm-test
   expiration: 3600
   refresh-expiration: 604800
+  revocation-cache-enabled: false

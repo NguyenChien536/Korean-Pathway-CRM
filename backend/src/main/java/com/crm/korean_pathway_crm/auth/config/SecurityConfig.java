@@ -2,7 +2,7 @@ package com.crm.korean_pathway_crm.auth.config;
 
 import com.crm.korean_pathway_crm.auth.filter.LoginRateLimitFilter;
 import com.crm.korean_pathway_crm.auth.service.LoginRateLimitService;
-import com.crm.korean_pathway_crm.auth.repository.InvalidatedTokenRepository;
+import com.crm.korean_pathway_crm.auth.service.AccessTokenRevocationService;
 import com.crm.korean_pathway_crm.user.repository.UserRepository;
 import com.crm.korean_pathway_crm.user.entity.User;
 import com.crm.korean_pathway_crm.user.dto.response.ApiResponse;
@@ -80,7 +80,7 @@ public class SecurityConfig {
     }
 
     @Bean
-    public JwtDecoder jwtDecoder(JwtProperties properties, InvalidatedTokenRepository invalidatedTokens,
+    public JwtDecoder jwtDecoder(JwtProperties properties, AccessTokenRevocationService accessTokenRevocations,
                                  UserRepository users) {
         byte[] keyBytes = properties.signingKeyBytes();
         NimbusJwtDecoder decoder = NimbusJwtDecoder
@@ -91,7 +91,7 @@ public class SecurityConfig {
         OAuth2TokenValidator<Jwt> notRevoked = token -> {
             if (token.getExpiresAt() == null || token.getIssuedAt() == null
                     || token.getId() == null || token.getId().isBlank()
-                    || invalidatedTokens.existsById(token.getId())) {
+                    || accessTokenRevocations.isRevoked(token.getId())) {
                 return OAuth2TokenValidatorResult.failure(
                         new OAuth2Error("invalid_token", "Token is missing required claims or has been revoked", null));
             }

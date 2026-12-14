@@ -48,6 +48,7 @@ jwt:
   # Token lifetimes in seconds: access token 1 hour; refresh token 7 days.
   expiration: ${JWT_EXPIRATION:3600}
   refresh-expiration: ${JWT_REFRESH_EXPIRATION:604800}
+  revocation-cache-enabled: ${JWT_REVOCATION_CACHE_ENABLED:false}
 
 management:
   endpoints:
