@@ -13,7 +13,7 @@ The current backend includes:
 - Role-based permissions. Each user has one role; a user's permissions come from that role. Permission codes are application-managed reference data.
 - PostgreSQL schema migrations managed by Flyway, including reference data and optional local demo fixtures.
 - Shared API response and exception handling.
-- Lead dashboard for Manager and System Admin, with counts by creation date and current stage. [API and benchmark](backend/DASHBOARD.md)
+- Lead dashboard for Manager and System Admin, with optional Redis caching and a paginated Lead drill-down. [API and benchmark](backend/DASHBOARD.md)
 
 The CRM domain schema includes people, leads, customers, student profiles, school applications, documents, activities, tasks and financial records. Their tables are not evidence that the corresponding business APIs are implemented. Lead capture integrations, omnichannel inbox, Kanban UI, document storage, financial workflows, reports and a frontend remain planned work.
 

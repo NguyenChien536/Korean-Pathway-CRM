@@ -18,6 +18,7 @@ import com.crm.korean_pathway_crm.lead.entity.LeadStatusHistory;
 import com.crm.korean_pathway_crm.lead.enums.LeadStatus;
 import com.crm.korean_pathway_crm.lead.mapper.LeadConversionMapper;
 import com.crm.korean_pathway_crm.lead.repository.LeadConversionRepository;
+import com.crm.korean_pathway_crm.lead.event.LeadDashboardChanged;
 import com.crm.korean_pathway_crm.lead.repository.LeadRepository;
 import com.crm.korean_pathway_crm.lead.repository.LeadStatusHistoryRepository;
 import com.crm.korean_pathway_crm.lead.security.LeadAccessPolicy;
@@ -31,6 +32,7 @@ import com.crm.korean_pathway_crm.pipeline.repository.PipelineStageRepository;
 import com.crm.korean_pathway_crm.pipeline.repository.StageHistoryRepository;
 import com.crm.korean_pathway_crm.user.entity.User;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,6 +47,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class LeadConversionService {
     private final LeadRepository leadRepository;
+    private final ApplicationEventPublisher events;
     private final PersonRepository personRepository;
     private final CustomerRepository customerRepository;
     private final ContractRepository contractRepository;
@@ -125,6 +128,7 @@ public class LeadConversionService {
         lead.setLostReason(null);
         lead.setUpdatedBy(actor);
         leadRepository.saveAndFlush(lead);
+        events.publishEvent(new LeadDashboardChanged());
         return conversionMapper.toResponse(conversion, customer, contract);
     }
 

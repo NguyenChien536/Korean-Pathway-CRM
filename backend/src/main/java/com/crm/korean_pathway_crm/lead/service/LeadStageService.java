@@ -13,6 +13,7 @@ import com.crm.korean_pathway_crm.lead.security.LeadAccessPolicy;
 import com.crm.korean_pathway_crm.lead.enums.LeadStatus;
 import com.crm.korean_pathway_crm.lead.mapper.LeadMapper;
 import com.crm.korean_pathway_crm.lead.mapper.LeadStageMapper;
+import com.crm.korean_pathway_crm.lead.event.LeadDashboardChanged;
 import com.crm.korean_pathway_crm.lead.repository.LeadRepository;
 import com.crm.korean_pathway_crm.person.entity.Person;
 import com.crm.korean_pathway_crm.person.enums.PersonContactType;
@@ -27,6 +28,7 @@ import com.crm.korean_pathway_crm.pipeline.repository.PipelineStageRepository;
 import com.crm.korean_pathway_crm.pipeline.repository.StageHistoryRepository;
 import com.crm.korean_pathway_crm.user.entity.User;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,6 +40,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class LeadStageService {
     private final LeadRepository leadRepository;
+    private final ApplicationEventPublisher events;
     private final LeadAccessPolicy leadAccessPolicy;
     private final PipelineRepository pipelineRepository;
     private final PipelineStageRepository stageRepository;
@@ -98,6 +101,7 @@ public class LeadStageService {
             lead.setStageId(target.getId());
             lead.setUpdatedBy(actor);
             leadRepository.saveAndFlush(lead);
+            events.publishEvent(new LeadDashboardChanged());
         }
         else {
             VersionChecks.requireCurrentOrImmediateRetry(lead.getVersion(), request.getExpectedVersion());

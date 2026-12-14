@@ -49,6 +49,7 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class LeadServiceTest {
     @Mock LeadRepository leadRepository;
+    @Mock org.springframework.context.ApplicationEventPublisher events;
     @Mock LeadCatalogService leadCatalogService;
     @Mock PersonService personService;
     @Mock PersonContactService personContactService;

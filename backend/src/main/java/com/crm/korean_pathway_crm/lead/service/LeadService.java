@@ -15,6 +15,7 @@ import com.crm.korean_pathway_crm.lead.security.LeadAccessPolicy;
 import com.crm.korean_pathway_crm.lead.enums.LeadStatus;
 import com.crm.korean_pathway_crm.lead.enums.PersonResolution;
 import com.crm.korean_pathway_crm.lead.mapper.LeadMapper;
+import com.crm.korean_pathway_crm.lead.event.LeadDashboardChanged;
 import com.crm.korean_pathway_crm.lead.repository.LeadRepository;
 import com.crm.korean_pathway_crm.lead.specification.LeadSpecification;
 import com.crm.korean_pathway_crm.person.dto.request.PersonCreationRequest;
@@ -32,6 +33,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -64,6 +66,7 @@ public class LeadService {
     private final CurrentActorService currentActorService;
     private final LeadMapper leadMapper;
     private final UserRepository userRepository;
+    private final ApplicationEventPublisher events;
 
     @Transactional
     @PreAuthorize("hasAuthority('LEADS.CREATE')")
@@ -135,6 +138,7 @@ public class LeadService {
         Lead lead = leadMapper.toLead(request, person, initialStage, sourceId, actor);
         lead.setCampaignName(normalizeCampaignName(request.getCampaignName()));
         lead = leadRepository.save(lead);
+        events.publishEvent(new LeadDashboardChanged());
 
         return leadMapper.toLeadResponse(
                 lead,

@@ -13,6 +13,7 @@ import com.crm.korean_pathway_crm.lead.entity.LeadStatusHistory;
 import com.crm.korean_pathway_crm.lead.enums.LeadStatus;
 import com.crm.korean_pathway_crm.lead.mapper.LeadMapper;
 import com.crm.korean_pathway_crm.lead.mapper.LeadStatusMapper;
+import com.crm.korean_pathway_crm.lead.event.LeadDashboardChanged;
 import com.crm.korean_pathway_crm.lead.repository.LeadRepository;
 import com.crm.korean_pathway_crm.lead.repository.LeadStatusHistoryRepository;
 import com.crm.korean_pathway_crm.person.entity.Person;
@@ -30,6 +31,7 @@ import com.crm.korean_pathway_crm.user.entity.User;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -42,6 +44,7 @@ import java.util.UUID;
 public class LeadStatusService {
     LeadStatusHistoryRepository leadStatusHistoryRepository;
     LeadRepository leadRepository;
+    ApplicationEventPublisher events;
     LeadAccessPolicy leadAccessPolicy;
     StageHistoryRepository stageHistoryRepository;
     CurrentActorService currentActorService;
@@ -118,6 +121,7 @@ public class LeadStatusService {
 
         // Flush cả Lead và hai lịch sử; transaction sẽ rollback tất cả nếu bước sau bị lỗi.
         Lead savedLead = leadRepository.saveAndFlush(lead);
+        events.publishEvent(new LeadDashboardChanged());
 
         Person person = personService.getById(savedLead.getPersonId());
         String phone = personContactService.findFirstValue(person.getId(), PersonContactType.PHONE);
