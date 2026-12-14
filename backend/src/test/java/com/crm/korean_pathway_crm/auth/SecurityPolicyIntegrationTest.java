@@ -48,6 +48,7 @@ import java.util.Set;
 import java.util.concurrent.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties =
@@ -186,7 +187,7 @@ class SecurityPolicyIntegrationTest {
                         SecurityContextHolder.setContext(context);
                         started.countDown();
                         try {
-                            userService.updateUser(actor.getId(), UserUpdateRequest.builder().roleId(staffRole.getId()).build());
+                            userService.updateUser(actor.getId(), UserUpdateRequest.builder().expectedVersion(0L).roleId(staffRole.getId()).build());
                             return 0;
                         } catch (AppException exception) {
                             return exception.getErrorCode().getCode();
@@ -221,7 +222,7 @@ class SecurityPolicyIntegrationTest {
         User target = user(adminRole);
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
-            new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            assertThatThrownBy(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
                 User staleProfile = users.findById(target.getId()).orElseThrow();
                 // Tải role vào snapshot trước khi transaction quản trị khác hạ role.
                 assertThat(staleProfile.getRole().getCode()).isEqualTo("SYSTEM_ADMIN");
@@ -231,7 +232,7 @@ class SecurityPolicyIntegrationTest {
                             List.of(new SimpleGrantedAuthority("USERS.MANAGE"))));
                     SecurityContextHolder.setContext(context);
                     try {
-                        userService.updateUser(target.getId(), UserUpdateRequest.builder().roleId(staffRole.getId()).build());
+                        userService.updateUser(target.getId(), UserUpdateRequest.builder().expectedVersion(0L).roleId(staffRole.getId()).build());
                     } finally {
                         SecurityContextHolder.clearContext();
                     }
@@ -246,10 +247,10 @@ class SecurityPolicyIntegrationTest {
                 }
                 staleProfile.setFullName("Changed after demotion");
                 users.flush();
-            });
+            })).isInstanceOf(org.springframework.dao.OptimisticLockingFailureException.class);
             User stored = users.findWithRoleById(target.getId()).orElseThrow();
             assertThat(stored.getRole().getId()).isEqualTo(staffRole.getId());
-            assertThat(stored.getFullName()).isEqualTo("Changed after demotion");
+            assertThat(stored.getFullName()).isEqualTo(target.getFullName());
         } finally {
             executor.shutdownNow();
         }
@@ -265,6 +266,7 @@ class SecurityPolicyIntegrationTest {
         assertThat(result(request("POST", "/api/v1/auth/introspect", Map.of("token", checkedToken), callerAccess)))
                 .containsEntry("valid", true);
 
+        target = users.findById(target.getId()).orElseThrow();
         switch (invalidation) {
             case "logout" -> assertThat(request("POST", "/api/v1/auth/logout", Map.of(), checkedToken).statusCode()).isEqualTo(200);
             case "password" -> {
@@ -315,7 +317,7 @@ class SecurityPolicyIntegrationTest {
         var body = Map.of("permissionCodes", List.of("LEADS.READ", "LEADS.UPDATE", "LEADS.READ"));
         HttpResponse<String> changed = request("PUT", "/api/v1/roles/" + custom.getId() + "/permissions", body, access);
         assertThat(changed.statusCode()).withFailMessage(changed.body()).isEqualTo(200);
-        assertThat(json.readTree(changed.body()).get("result").size()).isEqualTo(2);
+        assertThat(json.readTree(changed.body()).get("result").get("permissions").size()).isEqualTo(2);
         assertThat(roles.findPermissionCodesByRoleId(custom.getId())).containsExactlyInAnyOrder("LEADS.READ", "LEADS.UPDATE");
         assertThat(rolePermissions.findById(new RolePermissionId(custom.getId(), read.getId())).orElseThrow().getCreatedAt())
                 .isEqualTo(originalTime);
@@ -348,8 +350,8 @@ class SecurityPolicyIntegrationTest {
         HttpResponse<String> response = request("PUT", "/api/v1/roles/" + custom.getId() + "/permissions",
                 Map.of("permissionCodes", List.of()), access);
         assertThat(response.statusCode()).withFailMessage(response.body()).isEqualTo(200);
-        assertThat(json.readTree(response.body()).get("result").isArray()).isTrue();
-        assertThat(json.readTree(response.body()).get("result").size()).isZero();
+        assertThat(json.readTree(response.body()).get("result").get("permissions").isArray()).isTrue();
+        assertThat(json.readTree(response.body()).get("result").get("permissions").size()).isZero();
         assertThat(rolePermissions.findAllByRole_Id(custom.getId())).isEmpty();
     }
 
@@ -422,6 +424,7 @@ class SecurityPolicyIntegrationTest {
         grant(catalog, "LEADS.CREATE");
         ExecutorService executor = Executors.newFixedThreadPool(2);
         List<Future<?>> futures = new java.util.ArrayList<>();
+        java.util.concurrent.atomic.AtomicInteger conflicts = new java.util.concurrent.atomic.AtomicInteger();
         CountDownLatch started = new CountDownLatch(2);
         try {
             new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
@@ -437,7 +440,10 @@ class SecurityPolicyIntegrationTest {
                         try {
                             roleService.updateRolePermissions(custom.getId(),
                                     com.crm.korean_pathway_crm.permission.dto.RolePermissionRequest.builder()
-                                            .permissionCodes(Set.of(code)).build());
+                                            .expectedVersion(0L).permissionCodes(Set.of(code)).build());
+                        } catch (com.crm.korean_pathway_crm.exception.AppException error) {
+                            assertThat(error.getErrorCode()).isEqualTo(com.crm.korean_pathway_crm.exception.ErrorCode.CONCURRENT_MODIFICATION);
+                            conflicts.incrementAndGet();
                         } finally {
                             SecurityContextHolder.clearContext();
                         }
@@ -454,6 +460,7 @@ class SecurityPolicyIntegrationTest {
                 }
             });
             for (Future<?> future : futures) future.get(10, TimeUnit.SECONDS);
+            assertThat(conflicts.get()).isEqualTo(1);
             Set<String> result = roles.findPermissionCodesByRoleId(custom.getId());
             assertThat(result).hasSize(1);
             assertThat(result.iterator().next()).isIn("LEADS.READ", "LEADS.CREATE");
@@ -518,6 +525,23 @@ class SecurityPolicyIntegrationTest {
     }
 
     private HttpResponse<String> request(String method, String path, Object body, String token) throws Exception {
+        // Các test nghiệp vụ mặc định mô phỏng form mới đọc. Test stale truyền version rõ ràng.
+        if (body instanceof Map<?, ?> values && method.equals("PUT")) {
+            Map<String, Object> form = new java.util.HashMap<>();
+            values.forEach((key, value) -> form.put((String) key, value));
+            if (path.startsWith("/api/v1/roles/")) {
+                UUID id = UUID.fromString(path.split("/")[4]);
+                form.putIfAbsent("expectedVersion", roles.findById(id).map(Role::getVersion).orElse(0L));
+            } else if (path.startsWith("/api/v1/users/")) {
+                UUID id = UUID.fromString(path.split("/")[4]);
+                form.putIfAbsent("expectedVersion", users.findById(id).map(User::getVersion).orElse(0L));
+            }
+            body = form;
+        }
+        if (method.equals("DELETE") && path.startsWith("/api/v1/users/") && !path.contains("?")) {
+            UUID id = UUID.fromString(path.split("/")[4]);
+            path += "?expectedVersion=" + users.findById(id).map(User::getVersion).orElse(0L);
+        }
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(baseUrl + path));
         if (token != null) builder.header("Authorization", "Bearer " + token);
         HttpRequest.BodyPublisher publisher = HttpRequest.BodyPublishers.noBody();

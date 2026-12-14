@@ -1,6 +1,6 @@
 package com.crm.korean_pathway_crm.role.service;
 
-import com.crm.korean_pathway_crm.permission.dto.PermissionResponse;
+import com.crm.korean_pathway_crm.permission.dto.RolePermissionsResponse;
 import com.crm.korean_pathway_crm.permission.dto.RolePermissionRequest;
 import com.crm.korean_pathway_crm.role.dto.RoleDto;
 import com.crm.korean_pathway_crm.role.dto.RoleRequest;
@@ -14,7 +14,7 @@ public interface RoleService {
     RoleDto getRoleById(UUID id);
     List<RoleDto> getAllRoles();
 
-    void deleteRole(UUID id);
-    List<PermissionResponse> getRolePermissions(UUID roleId);
-    List<PermissionResponse> updateRolePermissions(UUID roleId, RolePermissionRequest request);
+    void deleteRole(UUID id, Long expectedVersion);
+    RolePermissionsResponse getRolePermissions(UUID roleId);
+    RolePermissionsResponse updateRolePermissions(UUID roleId, RolePermissionRequest request);
 }

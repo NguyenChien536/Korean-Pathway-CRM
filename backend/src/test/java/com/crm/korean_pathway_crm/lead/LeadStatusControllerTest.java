@@ -24,7 +24,7 @@ class LeadStatusControllerTest {
         UUID leadId = UUID.randomUUID();
         mvc.perform(patch("/api/v1/leads/{leadId}/lost", leadId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reason\":\"Chưa đủ tài chính\"}"))
+                        .content("{\"expectedVersion\":0,\"reason\":\"Chưa đủ tài chính\"}"))
                 .andExpect(status().isOk());
         verify(service).markLost(eq(leadId), argThat(request -> "Chưa đủ tài chính".equals(request.getReason())));
     }

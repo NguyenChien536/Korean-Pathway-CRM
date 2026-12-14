@@ -1,5 +1,6 @@
 package com.crm.korean_pathway_crm.lead.service;
 
+import com.crm.korean_pathway_crm.common.persistence.VersionChecks;
 import com.crm.korean_pathway_crm.common.enums.CatalogStatus;
 import com.crm.korean_pathway_crm.common.security.CurrentActorService;
 import com.crm.korean_pathway_crm.exception.AppException;
@@ -65,7 +66,9 @@ public class LeadStageService {
     @Transactional
     @PreAuthorize("hasAuthority('LEADS.UPDATE')")
     public LeadResponse updateStage(UUID leadId, LeadStageUpdateRequest request) {
-        if (leadId == null || request == null || request.getStageId() == null) {
+        if (request == null) throw new AppException(ErrorCode.INVALID_REQUEST);
+        VersionChecks.requireValid(request.getExpectedVersion());
+        if (leadId == null || request.getStageId() == null) {
             throw new AppException(ErrorCode.INVALID_REQUEST);
         }
         User actor = currentActorService.requireCurrentActor();
@@ -87,6 +90,7 @@ public class LeadStageService {
         }
 
         if (!target.getId().equals(lead.getStageId())) {
+            VersionChecks.requireCurrent(lead.getVersion(), request.getExpectedVersion());
             historyRepository.save(StageHistory.builder()
                     .pipelineId(lead.getPipelineId()).leadId(lead.getId())
                     .fromStageId(lead.getStageId()).toStageId(target.getId())
@@ -94,6 +98,9 @@ public class LeadStageService {
             lead.setStageId(target.getId());
             lead.setUpdatedBy(actor);
             leadRepository.saveAndFlush(lead);
+        }
+        else {
+            VersionChecks.requireCurrentOrImmediateRetry(lead.getVersion(), request.getExpectedVersion());
         }
         // Gửi lại stage hiện tại không tạo lịch sử mới. Status của Lead vẫn là OPEN.
         Person person = personService.getById(lead.getPersonId());

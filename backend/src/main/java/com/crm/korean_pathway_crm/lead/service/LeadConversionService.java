@@ -1,5 +1,6 @@
 package com.crm.korean_pathway_crm.lead.service;
 
+import com.crm.korean_pathway_crm.common.persistence.VersionChecks;
 import com.crm.korean_pathway_crm.common.enums.CatalogStatus;
 import com.crm.korean_pathway_crm.common.security.CurrentActorService;
 import com.crm.korean_pathway_crm.contract.entity.Contract;
@@ -59,6 +60,8 @@ public class LeadConversionService {
     @Transactional
     @PreAuthorize("hasAuthority('LEADS.CONVERT')")
     public LeadConversionResponse convert(UUID leadId, LeadConversionRequest request) {
+        if (request == null) throw new AppException(ErrorCode.INVALID_REQUEST);
+        VersionChecks.requireValid(request.getExpectedVersion());
         validateRequest(leadId, request);
         String contractNumber = request.getContractNumber().strip();
         String notes = normalizeNotes(request.getNotes());
@@ -70,12 +73,15 @@ public class LeadConversionService {
         leadAccessPolicy.ensureAccessible(lead, actor);
 
         if (lead.getStatus() == LeadStatus.CONVERTED) {
+            VersionChecks.requireCurrentOrImmediateRetry(lead.getVersion(), request.getExpectedVersion());
             // Kiểm tra quyền/scope trước khi trả kết quả cũ; không tạo thêm dữ liệu khi retry.
             return replayConversion(lead, contractNumber, signedAt, notes);
         }
         if (lead.getStatus() != LeadStatus.OPEN) {
             throw new AppException(ErrorCode.LEAD_NOT_MODIFIABLE);
         }
+
+        VersionChecks.requireCurrent(lead.getVersion(), request.getExpectedVersion());
 
         // Khóa Person để các Lead khác nhau cùng Person không cùng tạo hai Customer.
         // UNIQUE(person_id) ở DB vẫn là ràng buộc cuối cùng nếu có luồng ghi khác.
@@ -151,7 +157,7 @@ public class LeadConversionService {
     }
 
     private void validateRequest(UUID leadId, LeadConversionRequest request) {
-        if (leadId == null || request == null || request.getContractNumber() == null
+        if (leadId == null || request.getContractNumber() == null
                 || request.getContractNumber().isBlank() || request.getContractNumber().length() > 80
                 || request.getContractSignedAt() == null
                 || (request.getNotes() != null && request.getNotes().length() > 1000)) {

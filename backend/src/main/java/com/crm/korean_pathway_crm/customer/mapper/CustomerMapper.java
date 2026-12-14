@@ -10,6 +10,8 @@ import org.mapstruct.ReportingPolicy;
 @Mapper(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.ERROR)
 public interface CustomerMapper {
     // Hai entity cùng có id và audit, nên chỉ rõ nguồn để không map nhầm của Person.
+    @Mapping(target = "version", source = "customer.version")
+    @Mapping(target = "personVersion", source = "person.version")
     @Mapping(target = "id", source = "customer.id")
     @Mapping(target = "personId", source = "customer.personId")
     @Mapping(target = "fullName", source = "person.fullName")

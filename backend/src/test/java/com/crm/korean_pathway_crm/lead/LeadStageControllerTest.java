@@ -24,7 +24,7 @@ class LeadStageControllerTest {
         mvc.perform(get("/api/v1/leads/{leadId}/stages", leadId)).andExpect(status().isOk());
         mvc.perform(patch("/api/v1/leads/{leadId}/stage", leadId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"stageId\":\"" + stageId + "\"}"))
+                        .content("{\"expectedVersion\":0,\"stageId\":\"" + stageId + "\"}"))
                 .andExpect(status().isOk());
         verify(service).getAvailableStages(leadId);
         verify(service).updateStage(eq(leadId), argThat(request -> stageId.equals(request.getStageId())));

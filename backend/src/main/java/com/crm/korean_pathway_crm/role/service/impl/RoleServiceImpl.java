@@ -1,5 +1,6 @@
 package com.crm.korean_pathway_crm.role.service.impl;
 
+import com.crm.korean_pathway_crm.common.persistence.VersionChecks;
 import com.crm.korean_pathway_crm.permission.PermissionMapper;
 import com.crm.korean_pathway_crm.permission.Permission;
 import com.crm.korean_pathway_crm.permission.PermissionRepository;
@@ -7,6 +8,7 @@ import com.crm.korean_pathway_crm.permission.RolePermission;
 import com.crm.korean_pathway_crm.permission.RolePermissionId;
 import com.crm.korean_pathway_crm.permission.RolePermissionRepository;
 import com.crm.korean_pathway_crm.permission.dto.PermissionResponse;
+import com.crm.korean_pathway_crm.permission.dto.RolePermissionsResponse;
 import com.crm.korean_pathway_crm.permission.dto.RolePermissionRequest;
 import com.crm.korean_pathway_crm.role.dto.RoleDto;
 import com.crm.korean_pathway_crm.role.dto.RoleRequest;
@@ -67,7 +69,11 @@ public class RoleServiceImpl implements RoleService {
     @Transactional
     @PreAuthorize("hasAuthority('CONFIGURATION.MANAGE')")
     public RoleDto updateRole(UUID id, RoleRequest request) {
-        Role role = findRole(id);
+        if (request == null) throw new AppException(ErrorCode.INVALID_REQUEST);
+        VersionChecks.requireValid(request.getExpectedVersion());
+        Role role = roleRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new AppException(ErrorCode.ROLE_NOT_FOUND));
+        VersionChecks.requireCurrent(role.getVersion(), request.getExpectedVersion());
         if (!role.getCode().equalsIgnoreCase(request.getCode().trim())) {
             throw new AppException(ErrorCode.ROLE_CODE_IMMUTABLE);
         }
@@ -94,30 +100,32 @@ public class RoleServiceImpl implements RoleService {
                 .collect(Collectors.toList());
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     @PreAuthorize("hasAuthority('CONFIGURATION.MANAGE')")
     @Override
-    public List<PermissionResponse> getRolePermissions(UUID roleId) {
-        // Kiểm tra role tồn tại, dùng lại helper đã có.
-        findRole(roleId);
+    public RolePermissionsResponse getRolePermissions(UUID roleId) {
+        // Đọc Role.version và các permission trong cùng snapshot, tránh ghép hai thời điểm khác nhau.
+        Role role = findRole(roleId);
 
         // Lấy permission của role và chuyển từng entity thành DTO.
-        return rolePermissionRepository.findPermissionsByRoleId(roleId)
+        List<PermissionResponse> permissions = rolePermissionRepository.findPermissionsByRoleId(roleId)
                 .stream()
                 .map(permissionMapper::toResponse)
                 .toList();
+        return roleMapper.toPermissionsResponse(role, permissions);
     }
 
     @Override
     @Transactional(isolation = Isolation.READ_COMMITTED)
     @PreAuthorize("hasRole('SYSTEM_ADMIN') and hasAuthority('CONFIGURATION.MANAGE')")
-    public List<PermissionResponse> updateRolePermissions(UUID roleId, RolePermissionRequest request) {
+    public RolePermissionsResponse updateRolePermissions(UUID roleId, RolePermissionRequest request) {
         // Cùng một role chỉ được thay tập quyền bởi một transaction tại một thời điểm.
         Role role = roleRepository.findByIdForUpdate(roleId)
                 .orElseThrow(() -> new AppException(ErrorCode.ROLE_NOT_FOUND));
         if (request == null || request.getPermissionCodes() == null) {
             throw new AppException(ErrorCode.INVALID_REQUEST);
         }
+        VersionChecks.requireCurrent(role.getVersion(), request.getExpectedVersion());
         Set<String> requestedCodes = new HashSet<>(request.getPermissionCodes());
 
         // Kiểm tra đủ mã trước khi ghi dữ liệu; [] là yêu cầu thu hồi hết quyền.
@@ -154,19 +162,26 @@ public class RoleServiceImpl implements RoleService {
         rolePermissionRepository.deleteAll(removedLinks);
         rolePermissionRepository.saveAll(addedLinks);
         if (!removedLinks.isEmpty() || !addedLinks.isEmpty()) {
-            role.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
+            // Chỉ đổi bảng liên kết cũng phải làm version của Role tăng khi flush.
+            LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+            role.setUpdatedAt(now.equals(role.getUpdatedAt()) ? now.plusNanos(1) : now);
         }
         rolePermissionRepository.flush();
+        roleRepository.flush();
 
-        return rolePermissionRepository.findPermissionsByRoleId(roleId).stream()
+        List<PermissionResponse> permissions = rolePermissionRepository.findPermissionsByRoleId(roleId).stream()
                 .map(permissionMapper::toResponse).toList();
+        return roleMapper.toPermissionsResponse(role, permissions);
     }
 
     @Override
     @Transactional
     @PreAuthorize("hasAuthority('CONFIGURATION.MANAGE')")
-    public void deleteRole(UUID id) {
-        Role role = findRole(id);
+    public void deleteRole(UUID id, Long expectedVersion) {
+        VersionChecks.requireValid(expectedVersion);
+        Role role = roleRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new AppException(ErrorCode.ROLE_NOT_FOUND));
+        VersionChecks.requireCurrent(role.getVersion(), expectedVersion);
         if (role.isSystem()) {
             throw new AppException(ErrorCode.SYSTEM_ROLE_PROTECTED);
         }

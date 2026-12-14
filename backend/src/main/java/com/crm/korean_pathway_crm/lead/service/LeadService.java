@@ -1,5 +1,6 @@
 package com.crm.korean_pathway_crm.lead.service;
 
+import com.crm.korean_pathway_crm.common.persistence.VersionChecks;
 import com.crm.korean_pathway_crm.common.dto.PageResponse;
 import com.crm.korean_pathway_crm.common.security.CurrentActorService;
 import com.crm.korean_pathway_crm.exception.AppException;
@@ -228,7 +229,9 @@ public class LeadService {
     @Transactional
     @PreAuthorize("hasAuthority('LEADS.UPDATE')")
     public LeadResponse updateLead(UUID leadId, LeadUpdateRequest request) {
-        if (request == null || (request.getSourceId() == null
+        if (request == null) throw new AppException(ErrorCode.INVALID_REQUEST);
+        VersionChecks.requireValid(request.getExpectedVersion());
+        if (leadId == null || (request.getSourceId() == null
                 && request.getCampaignName() == null && request.getEstimatedBudget() == null)) {
             throw new AppException(ErrorCode.INVALID_REQUEST);
         }
@@ -238,6 +241,7 @@ public class LeadService {
         // Admin/Manager sửa mọi Lead; counselor hoặc role khác chỉ sửa Lead được giao.
         User actor = currentActorService.requireCurrentActor();
         leadAccessPolicy.ensureAccessible(lead, actor);
+        VersionChecks.requireCurrent(lead.getVersion(), request.getExpectedVersion());
         if (lead.getStatus() != LeadStatus.OPEN) {
             throw new AppException(ErrorCode.LEAD_NOT_MODIFIABLE);
         }
@@ -267,7 +271,9 @@ public class LeadService {
     @Transactional
     @PreAuthorize("hasAuthority('LEADS.ASSIGN')")
     public LeadResponse assignLead(UUID leadId, LeadAssignmentRequest request) {
-        if (leadId == null || request == null || request.getAssigneeId() == null) {
+        if (request == null) throw new AppException(ErrorCode.INVALID_REQUEST);
+        VersionChecks.requireValid(request.getExpectedVersion());
+        if (leadId == null || request.getAssigneeId() == null) {
             throw new AppException(ErrorCode.INVALID_REQUEST);
         }
         Lead lead = leadRepository.findForStageUpdate(leadId)
@@ -288,10 +294,16 @@ public class LeadService {
                 || !SystemRoleCode.COUNSELOR.name().equals(assignee.getRole().getCode())) {
             throw new AppException(ErrorCode.LEAD_ASSIGNEE_INELIGIBLE);
         }
-        lead.setAssignedTo(assignee.getId());
-
-        lead.setUpdatedBy(actor);
-        Lead savedLead = leadRepository.saveAndFlush(lead);
+        Lead savedLead;
+        if (assignee.getId().equals(lead.getAssignedTo())) {
+            VersionChecks.requireCurrentOrImmediateRetry(lead.getVersion(), request.getExpectedVersion());
+            savedLead = lead;
+        } else {
+            VersionChecks.requireCurrent(lead.getVersion(), request.getExpectedVersion());
+            lead.setAssignedTo(assignee.getId());
+            lead.setUpdatedBy(actor);
+            savedLead = leadRepository.saveAndFlush(lead);
+        }
 
         Person person = personService.getById(savedLead.getPersonId());
         String phone = personContactService.findFirstValue(person.getId(), PersonContactType.PHONE);

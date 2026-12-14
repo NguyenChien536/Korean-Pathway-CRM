@@ -83,6 +83,7 @@ class CustomerServiceIntegrationTest {
         primaryPhone.setPrimary(true);
         contactRepository.saveAndFlush(primaryPhone);
         contacts.create(person, PersonContactType.EMAIL, "an@example.com", "an@example.com");
+        person = persons.findById(person.getId()).orElseThrow();
         person.setFullName("Nguyễn Văn An đã cập nhật");
         persons.saveAndFlush(person);
 
@@ -150,7 +151,7 @@ class CustomerServiceIntegrationTest {
         assertThat(response.getPhone()).isNull();
         assertThat(response.getEmail()).isNull();
         login(counselor, "CUSTOMERS.UPDATE");
-        CustomerUpdateRequest request = new CustomerUpdateRequest();
+        CustomerUpdateRequest request = currentUpdateRequest();
         request.setFullName("Không được đổi");
         assertThatThrownBy(() -> service.updateCustomer(customer.getId(), request)).isInstanceOfSatisfying(
                 AppException.class, error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.ACCESS_DENIED));
@@ -198,7 +199,7 @@ class CustomerServiceIntegrationTest {
                 person.getId(), PersonContactType.PHONE).get(0);
         phone.setVerified(true);
         contactRepository.saveAndFlush(phone);
-        CustomerUpdateRequest request = new CustomerUpdateRequest();
+        CustomerUpdateRequest request = currentUpdateRequest();
         request.setFullName("  Nguyễn   Văn  An Mới ");
         request.setPhone("0987654321");
         request.setEmail("An@Example.com");
@@ -218,13 +219,13 @@ class CustomerServiceIntegrationTest {
     @Test
     void counselorCannotChangeStatusOrAnotherCustomer() {
         login(counselor, "CUSTOMERS.UPDATE");
-        CustomerUpdateRequest status = new CustomerUpdateRequest();
+        CustomerUpdateRequest status = currentUpdateRequest();
         status.setStatus(CustomerStatus.BLOCKED);
         assertThatThrownBy(() -> service.updateCustomer(customer.getId(), status)).isInstanceOfSatisfying(
                 AppException.class, error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.ACCESS_DENIED));
         assertThat(customers.findById(customer.getId()).orElseThrow().getStatus()).isEqualTo(CustomerStatus.ACTIVE);
         login(createUser("COUNSELOR"), "CUSTOMERS.UPDATE");
-        CustomerUpdateRequest name = new CustomerUpdateRequest();
+        CustomerUpdateRequest name = currentUpdateRequest();
         name.setFullName("Tên khác");
         assertThatThrownBy(() -> service.updateCustomer(customer.getId(), name)).isInstanceOfSatisfying(
                 AppException.class, error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.CUSTOMER_NOT_FOUND));
@@ -234,10 +235,10 @@ class CustomerServiceIntegrationTest {
     @Test
     void managerChangesStatusAndInvalidPhoneDoesNotPersistName() {
         login(createUser("MANAGER"), "CUSTOMERS.UPDATE");
-        CustomerUpdateRequest blocked = new CustomerUpdateRequest();
+        CustomerUpdateRequest blocked = currentUpdateRequest();
         blocked.setStatus(CustomerStatus.BLOCKED);
         assertThat(service.updateCustomer(customer.getId(), blocked).getStatus()).isEqualTo(CustomerStatus.BLOCKED);
-        CustomerUpdateRequest bad = new CustomerUpdateRequest();
+        CustomerUpdateRequest bad = currentUpdateRequest();
         bad.setFullName("Tên không được lưu");
         bad.setPhone("sai");
         assertThatThrownBy(() -> service.updateCustomer(customer.getId(), bad)).isInstanceOfSatisfying(
@@ -260,11 +261,19 @@ class CustomerServiceIntegrationTest {
         leads.saveAndFlush(Lead.builder().personId(person.getId()).pipelineId(pipelineId)
                 .stageId(stageId).assignedTo(other.getId()).build());
         login(counselor, "CUSTOMERS.UPDATE");
-        CustomerUpdateRequest request = new CustomerUpdateRequest();
+        CustomerUpdateRequest request = currentUpdateRequest();
         request.setFullName("Tên bị chặn");
         assertThatThrownBy(() -> service.updateCustomer(customer.getId(), request)).isInstanceOfSatisfying(
                 AppException.class, error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.ACCESS_DENIED));
         assertThat(persons.findById(person.getId()).orElseThrow().getFullName()).isEqualTo("Nguyễn Văn An");
+    }
+
+    // Mô phỏng form mới mở: giữ hai version đã đọc, không cập nhật lại khi submit.
+    private CustomerUpdateRequest currentUpdateRequest() {
+        CustomerUpdateRequest request = new CustomerUpdateRequest();
+        request.setExpectedVersion(customers.findById(customer.getId()).orElseThrow().getVersion());
+        request.setExpectedPersonVersion(persons.findById(person.getId()).orElseThrow().getVersion());
+        return request;
     }
 
     private User createUser(String roleCode) {

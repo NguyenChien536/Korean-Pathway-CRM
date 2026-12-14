@@ -52,7 +52,7 @@ class ActivityServiceTest {
         UUID leadId = UUID.randomUUID();
         User counselor = actor("COUNSELOR");
         when(currentActorService.requireCurrentActor()).thenReturn(counselor);
-        when(leads.findByIdAndDeletedAtIsNull(leadId)).thenReturn(Optional.of(
+        when(leads.findForStageUpdate(leadId)).thenReturn(Optional.of(
                 Lead.builder().id(leadId).assignedTo(counselor.getId()).status(LeadStatus.OPEN).build()));
         when(activities.saveAndFlush(any(Activity.class))).thenAnswer(invocation -> {
             Activity activity = invocation.getArgument(0);
@@ -80,12 +80,13 @@ class ActivityServiceTest {
         UUID leadId = UUID.randomUUID();
         User counselor = actor("COUNSELOR");
         when(currentActorService.requireCurrentActor()).thenReturn(counselor);
-        when(leads.findByIdAndDeletedAtIsNull(leadId)).thenReturn(Optional.of(
+        when(leads.findForStageUpdate(leadId)).thenReturn(Optional.of(
                 Lead.builder().id(leadId).assignedTo(UUID.randomUUID()).status(LeadStatus.OPEN).build()));
 
         assertThatThrownBy(() -> service.createForLead(leadId, request()))
                 .isInstanceOfSatisfying(AppException.class,
                         error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.LEAD_NOT_FOUND));
+        when(leads.findByIdAndDeletedAtIsNull(leadId)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.getForLead(leadId, 0, 20))
                 .isInstanceOfSatisfying(AppException.class,
                         error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.LEAD_NOT_FOUND));
@@ -96,7 +97,7 @@ class ActivityServiceTest {
     void closedOrSoftDeletedLeadCannotReceiveActivity() {
         UUID leadId = UUID.randomUUID();
         when(currentActorService.requireCurrentActor()).thenReturn(actor("MANAGER"));
-        when(leads.findByIdAndDeletedAtIsNull(leadId)).thenReturn(Optional.of(
+        when(leads.findForStageUpdate(leadId)).thenReturn(Optional.of(
                 Lead.builder().id(leadId).status(LeadStatus.CONVERTED).build()), Optional.empty());
 
         assertThatThrownBy(() -> service.createForLead(leadId, request()))

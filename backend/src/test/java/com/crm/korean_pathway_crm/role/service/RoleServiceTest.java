@@ -46,7 +46,7 @@ class RoleServiceTest {
     @Test
     void createsRoleWithCanonicalCodeAndTrimmedName() {
         when(roles.saveAndFlush(any(Role.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        var response = service.createRole(RoleRequest.builder().code("custom_role").name(" Custom role ").build());
+        var response = service.createRole(RoleRequest.builder().expectedVersion(0L).code("custom_role").name(" Custom role ").build());
         assertThat(response.getCode()).isEqualTo("CUSTOM_ROLE");
         assertThat(response.getName()).isEqualTo("Custom role");
         assertThat(response.isSystem()).isFalse();
@@ -56,7 +56,7 @@ class RoleServiceTest {
     void duplicateCodeReturnsConflictBeforeSaving() {
         when(roles.existsByCodeIgnoreCase("CUSTOM_ROLE")).thenReturn(true);
         AppException error = assertThrows(AppException.class, () -> service.createRole(
-                RoleRequest.builder().code("custom_role").name("Custom role").build()));
+                RoleRequest.builder().expectedVersion(0L).code("custom_role").name("Custom role").build()));
         assertThat(error.getErrorCode()).isEqualTo(ErrorCode.ROLE_CODE_ALREADY_EXISTS);
         verify(roles, never()).saveAndFlush(any());
     }
@@ -65,17 +65,17 @@ class RoleServiceTest {
     void roleCodeCannotChangeAfterCreation() {
         Role role = existingRole(false);
         AppException error = assertThrows(AppException.class, () -> service.updateRole(role.getId(),
-                RoleRequest.builder().code("OTHER").name("Other").build()));
+                RoleRequest.builder().expectedVersion(0L).code("OTHER").name("Other").build()));
         assertThat(error.getErrorCode()).isEqualTo(ErrorCode.ROLE_CODE_IMMUTABLE);
     }
 
     @Test
     void systemRoleCannotBeDisabledOrDeleted() {
         Role role = existingRole(true);
-        assertThat(assertThrows(AppException.class, () -> service.deleteRole(role.getId())).getErrorCode())
+        assertThat(assertThrows(AppException.class, () -> service.deleteRole(role.getId(), 0L)).getErrorCode())
                 .isEqualTo(ErrorCode.SYSTEM_ROLE_PROTECTED);
         assertThat(assertThrows(AppException.class, () -> service.updateRole(role.getId(),
-                RoleRequest.builder().code(role.getCode()).name("Admin").status(RoleStatus.INACTIVE).build()))
+                RoleRequest.builder().expectedVersion(0L).code(role.getCode()).name("Admin").status(RoleStatus.INACTIVE).build()))
                 .getErrorCode()).isEqualTo(ErrorCode.SYSTEM_ROLE_PROTECTED);
         verify(roles, never()).delete(any());
     }
@@ -84,7 +84,7 @@ class RoleServiceTest {
     void assignedRoleCannotBeDeleted() {
         Role role = existingRole(false);
         when(users.existsByRoleId(role.getId())).thenReturn(true);
-        assertThat(assertThrows(AppException.class, () -> service.deleteRole(role.getId())).getErrorCode())
+        assertThat(assertThrows(AppException.class, () -> service.deleteRole(role.getId(), 0L)).getErrorCode())
                 .isEqualTo(ErrorCode.ROLE_IN_USE);
         verify(roles, never()).delete(any());
     }
@@ -95,7 +95,7 @@ class RoleServiceTest {
         role.setStatus(RoleStatus.INACTIVE);
         when(roles.saveAndFlush(any(Role.class))).thenAnswer(invocation -> invocation.getArgument(0));
         var response = service.updateRole(role.getId(),
-                RoleRequest.builder().code(role.getCode()).name("Admin").status(RoleStatus.ACTIVE).build());
+                RoleRequest.builder().expectedVersion(0L).code(role.getCode()).name("Admin").status(RoleStatus.ACTIVE).build());
         assertThat(response.getStatus()).isEqualTo(RoleStatus.ACTIVE.name());
     }
 
@@ -118,7 +118,7 @@ class RoleServiceTest {
         Role role = existingRole(false);
         when(rolePermissions.findPermissionsByRoleId(role.getId())).thenReturn(List.of());
 
-        assertThat(service.getRolePermissions(role.getId())).isEmpty();
+        assertThat(service.getRolePermissions(role.getId()).getPermissions()).isEmpty();
     }
 
     @Test
@@ -131,7 +131,7 @@ class RoleServiceTest {
         permission.setModule("LEADS");
         when(rolePermissions.findPermissionsByRoleId(role.getId())).thenReturn(List.of(permission));
 
-        var result = service.getRolePermissions(role.getId());
+        var result = service.getRolePermissions(role.getId()).getPermissions();
 
         assertThat(result).hasSize(1);
         assertThat(result.get(0).getId()).isEqualTo(permission.getId());
@@ -140,8 +140,9 @@ class RoleServiceTest {
     }
 
     private Role existingRole(boolean system) {
-        Role role = Role.builder().id(UUID.randomUUID()).code("CUSTOM").name("Custom").isSystem(system).build();
-        when(roles.findById(role.getId())).thenReturn(Optional.of(role));
+        Role role = Role.builder().version(0L).id(UUID.randomUUID()).code("CUSTOM").name("Custom").isSystem(system).build();
+        lenient().when(roles.findById(role.getId())).thenReturn(Optional.of(role));
+        lenient().when(roles.findByIdForUpdate(role.getId())).thenReturn(Optional.of(role));
         return role;
     }
 }

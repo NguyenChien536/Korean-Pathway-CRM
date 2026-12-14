@@ -76,7 +76,7 @@ public enum ErrorCode {
     INVALID_PARAMETER(9003, "Tham số yêu cầu không đúng định dạng", HttpStatus.BAD_REQUEST),
     MISSING_PARAMETER(9004, "Thiếu tham số bắt buộc", HttpStatus.BAD_REQUEST),
     DATA_CONFLICT(9005, "Dữ liệu bị trùng hoặc vi phạm ràng buộc liên kết", HttpStatus.CONFLICT),
-    CONCURRENT_MODIFICATION(9006, "Dữ liệu đang được thay đổi bởi yêu cầu khác, vui lòng thử lại", HttpStatus.CONFLICT),
+    CONCURRENT_MODIFICATION(9006, "Dữ liệu đã thay đổi hoặc đang được cập nhật, vui lòng tải lại và kiểm tra trước khi lưu", HttpStatus.CONFLICT),
     FILE_TOO_LARGE(9007, "Tệp tải lên vượt quá dung lượng cho phép", HttpStatus.PAYLOAD_TOO_LARGE),
     DATABASE_UNAVAILABLE(9008, "Tạm thời không thể truy cập dữ liệu, vui lòng thử lại sau", HttpStatus.SERVICE_UNAVAILABLE),
     RESPONSE_TYPE_NOT_ACCEPTABLE(9009, "Không thể trả về định dạng dữ liệu được yêu cầu", HttpStatus.NOT_ACCEPTABLE);

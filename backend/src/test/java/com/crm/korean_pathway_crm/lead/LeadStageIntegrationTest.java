@@ -107,7 +107,7 @@ class LeadStageIntegrationTest {
     @Test
     void counselorCannotReadOrChangeAnotherCounselorsLead() {
         lead.setAssignedTo(UUID.randomUUID());
-        leads.saveAndFlush(lead);
+        lead = leads.saveAndFlush(lead);
         assertError(() -> service.updateStage(lead.getId(), request(targetStageId)), ErrorCode.LEAD_NOT_FOUND);
         assertError(() -> service.getAvailableStages(lead.getId()), ErrorCode.LEAD_NOT_FOUND);
         assertThat(historyCount()).isZero();
@@ -116,14 +116,14 @@ class LeadStageIntegrationTest {
     @Test
     void rejectsClosedDeletedLeadAndInactivePipeline() {
         lead.setStatus(LeadStatus.LOST);
-        leads.saveAndFlush(lead);
+        lead = leads.saveAndFlush(lead);
         assertError(() -> service.updateStage(lead.getId(), request(targetStageId)), ErrorCode.LEAD_NOT_MODIFIABLE);
         lead.setStatus(LeadStatus.OPEN);
         lead.setDeletedAt(LocalDateTime.now(ZoneOffset.UTC));
-        leads.saveAndFlush(lead);
+        lead = leads.saveAndFlush(lead);
         assertError(() -> service.updateStage(lead.getId(), request(targetStageId)), ErrorCode.LEAD_NOT_FOUND);
         lead.setDeletedAt(null);
-        leads.saveAndFlush(lead);
+        lead = leads.saveAndFlush(lead);
         jdbc.update("update pipelines set status = 'INACTIVE' where id = ?", pipelineId);
         assertError(() -> service.updateStage(lead.getId(), request(targetStageId)), ErrorCode.LEAD_PIPELINE_UNAVAILABLE);
         assertThat(historyCount()).isZero();
@@ -151,7 +151,7 @@ class LeadStageIntegrationTest {
         // Person không tồn tại làm bước tạo response lỗi sau khi đã flush Lead.
         // Test không có transaction bên ngoài, nên kiểm tra được rollback thật của service.
         lead.setPersonId(UUID.randomUUID());
-        leads.saveAndFlush(lead);
+        lead = leads.saveAndFlush(lead);
         assertError(() -> service.updateStage(lead.getId(), request(targetStageId)), ErrorCode.PERSON_NOT_FOUND);
         assertThat(leads.findById(lead.getId()).orElseThrow().getStageId()).isEqualTo(initialStageId);
         assertThat(historyCount()).isZero();
@@ -188,6 +188,7 @@ class LeadStageIntegrationTest {
 
     private LeadStageUpdateRequest request(UUID stageId) {
         LeadStageUpdateRequest request = new LeadStageUpdateRequest();
+        request.setExpectedVersion(lead.getVersion());
         request.setStageId(stageId);
         return request;
     }

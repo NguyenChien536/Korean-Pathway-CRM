@@ -1,6 +1,6 @@
 package com.crm.korean_pathway_crm.role.controller;
 
-import com.crm.korean_pathway_crm.permission.dto.PermissionResponse;
+import com.crm.korean_pathway_crm.permission.dto.RolePermissionsResponse;
 import com.crm.korean_pathway_crm.permission.dto.RolePermissionRequest;
 import com.crm.korean_pathway_crm.role.dto.RoleDto;
 import com.crm.korean_pathway_crm.role.dto.RoleRequest;
@@ -38,9 +38,9 @@ public class RoleController {
     }
 
     @PutMapping("/{roleId}/permissions")
-    public ResponseEntity<ApiResponse<List<PermissionResponse>>> updateRolePermissions(
+    public ResponseEntity<ApiResponse<RolePermissionsResponse>> updateRolePermissions(
             @PathVariable UUID roleId, @Valid @RequestBody RolePermissionRequest request) {
-        return ResponseEntity.ok(ApiResponse.<List<PermissionResponse>>builder()
+        return ResponseEntity.ok(ApiResponse.<RolePermissionsResponse>builder()
                 .result(roleService.updateRolePermissions(roleId, request))
                 .build());
     }
@@ -53,8 +53,8 @@ public class RoleController {
     }
 
     @GetMapping("/{id}/permissions")
-    public ResponseEntity<ApiResponse<List<PermissionResponse>>> getRolePermissions(@PathVariable UUID id) {
-        return ResponseEntity.ok(ApiResponse.<List<PermissionResponse>>builder()
+    public ResponseEntity<ApiResponse<RolePermissionsResponse>> getRolePermissions(@PathVariable UUID id) {
+        return ResponseEntity.ok(ApiResponse.<RolePermissionsResponse>builder()
                 .result(roleService.getRolePermissions(id))
                 .build());
     }
@@ -67,8 +67,8 @@ public class RoleController {
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<ApiResponse<Void>> deleteRole(@PathVariable UUID id) {
-        roleService.deleteRole(id);
+    public ResponseEntity<ApiResponse<Void>> deleteRole(@PathVariable UUID id, @RequestParam Long expectedVersion) {
+        roleService.deleteRole(id, expectedVersion);
         return ResponseEntity.ok(ApiResponse.<Void>builder()
                 .message("Đã xóa vai trò thành công")
                 .build());

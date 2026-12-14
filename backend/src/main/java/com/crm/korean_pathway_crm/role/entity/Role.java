@@ -22,6 +22,11 @@ public class Role {
     @GeneratedValue(strategy = GenerationType.UUID)
      UUID id;
 
+     // Version do Hibernate quản lý; để null trước khi tạo entity mới.
+     @Version
+     @Column(nullable = false)
+     Long version;
+
     @Column(nullable = false, unique = true, length = 80)
      String code;
 

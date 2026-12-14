@@ -22,7 +22,7 @@ class LeadConversionControllerTest {
         UUID leadId = UUID.randomUUID();
         mvc.perform(post("/api/v1/leads/{leadId}/convert", leadId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"contractNumber\":\"HD-001\",\"contractSignedAt\":\"2026-01-15T02:00:00\"}"))
+                        .content("{\"expectedVersion\":0,\"contractNumber\":\"HD-001\",\"contractSignedAt\":\"2026-01-15T02:00:00\"}"))
                 .andExpect(status().isOk());
         verify(service).convert(eq(leadId), argThat(request -> "HD-001".equals(request.getContractNumber())
                 && request.getContractSignedAt() != null));
