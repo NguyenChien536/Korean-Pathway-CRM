@@ -92,6 +92,24 @@ To create the disposable local demo administrator and load fictional person/lead
 
 The demo administrator is intended only for a disposable local database. Do not use the `dev` profile or its public sample credentials with shared or production data.
 
+## First administrator on a hosted database
+
+Keep `SPRING_PROFILES_ACTIVE=default` on a hosted service. To create its first System Admin, set these environment variables in the hosting dashboard, then deploy an image that includes this feature:
+
+| Variable | Value |
+| --- | --- |
+| `BOOTSTRAP_ADMIN_ENABLED` | `true` for the initial startup only |
+| `BOOTSTRAP_ADMIN_USERNAME` | Your chosen administrator username, 2-100 characters |
+| `BOOTSTRAP_ADMIN_EMAIL` | Your administrator email |
+| `BOOTSTRAP_ADMIN_FULL_NAME` | Administrator display name, 2-200 characters |
+| `BOOTSTRAP_ADMIN_PASSWORD` | A private password, 8-72 characters and at most 72 UTF-8 bytes, with uppercase, lowercase, number and symbol |
+
+Flyway seeds the system roles before the startup runner executes. The runner locks the `SYSTEM_ADMIN` role and creates a BCrypt-hashed account only if no active System Admin exists. Concurrent starts serialize on this lock. It never overwrites an existing admin's password or promotes an existing account with matching username/email. Invalid configuration or identity collisions fail startup without logging the supplied credentials. No new database migration is required.
+
+After the service is Live, verify login with `POST /crm-korean/api/v1/auth/token`, then set `BOOTSTRAP_ADMIN_ENABLED=false`, delete `BOOTSTRAP_ADMIN_PASSWORD` from the hosting environment and redeploy. The account remains in PostgreSQL. This feature creates the initial administrator; it is not a password-reset mechanism. Without opt-in, the default profile does not create any account. The existing local `dev` runner is skipped when explicit bootstrap is enabled.
+
+On Render, deploy the published GHCR image containing the change, use the same region for Web Service, PostgreSQL and Key Value, and set the health check path to `/crm-korean/actuator/health`. Image-backed services need a manual deploy or deploy-hook/API integration when a new image is published; editing local code does not update an already deployed image.
+
 ## API examples
 
 The current API includes:
