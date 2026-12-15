@@ -10,6 +10,12 @@ spring:
   flyway:
     enabled: false
 
+app:
+  rate-limit:
+    login:
+      # Các bài test HTTP rate limit sẽ tự bật và dùng namespace Redis riêng.
+      enabled: false
+
 jwt:
   # Test-only secret, never used by the application outside the test profile.
   signer-key: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

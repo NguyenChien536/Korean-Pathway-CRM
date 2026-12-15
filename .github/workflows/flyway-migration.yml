@@ -36,10 +36,22 @@ jobs:
           --health-timeout 5s
           --health-retries 10
 
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     env:
       MIGRATION_TEST_DB_URL: jdbc:postgresql://localhost:5432/crm_migration_test
       MIGRATION_TEST_DB_USERNAME: crm_test
       MIGRATION_TEST_DB_PASSWORD: migration_test_only
+      REDIS_TEST_HOST: localhost
+      REDIS_TEST_PORT: 6379
 
     steps:
       - name: Check out repository

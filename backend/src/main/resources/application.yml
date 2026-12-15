@@ -1,5 +1,7 @@
 server:
   port: ${SERVER_PORT:8081}
+  # Local/kết nối trực tiếp: bỏ qua Forwarded/X-Forwarded-* do client tự gửi.
+  forward-headers-strategy: none
   servlet:
     context-path: /crm-korean
 
@@ -33,6 +35,12 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      connect-timeout: 1s
+      timeout: 1s
 
 jwt:
   signer-key: ${JWT_SIGNER_KEY:}
@@ -56,3 +64,11 @@ logging:
   level:
     org.springframework.security: INFO
     org.hibernate.SQL: WARN
+
+app:
+  rate-limit:
+    login:
+      enabled: ${LOGIN_RATE_LIMIT_ENABLED:false}
+      max-requests: ${LOGIN_RATE_LIMIT_MAX_REQUESTS:10}
+      window-seconds: ${LOGIN_RATE_LIMIT_WINDOW_SECONDS:60}
+      key-prefix: ${LOGIN_RATE_LIMIT_KEY_PREFIX:crm:rate-limit:login:}

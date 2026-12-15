@@ -1,5 +1,7 @@
 # Local development
 
+For the optional Redis login quota, configuration, HTTP errors and test commands, see [LOGIN_RATE_LIMITING.md](LOGIN_RATE_LIMITING.md).
+
 ## Enable demo data
 
 The normal Flyway migrations create the schema and reference data, but intentionally do not create an account with a known password. To bootstrap a local account and load demo data, activate the `dev` Spring profile. `ApplicationInitConfig` creates the local admin after Flyway has run; this profile also adds the repeatable migration in `src/main/resources/db/demo` to Flyway's locations.

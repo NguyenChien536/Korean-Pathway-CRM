@@ -79,7 +79,9 @@ public enum ErrorCode {
     CONCURRENT_MODIFICATION(9006, "Dữ liệu đã thay đổi hoặc đang được cập nhật, vui lòng tải lại và kiểm tra trước khi lưu", HttpStatus.CONFLICT),
     FILE_TOO_LARGE(9007, "Tệp tải lên vượt quá dung lượng cho phép", HttpStatus.PAYLOAD_TOO_LARGE),
     DATABASE_UNAVAILABLE(9008, "Tạm thời không thể truy cập dữ liệu, vui lòng thử lại sau", HttpStatus.SERVICE_UNAVAILABLE),
-    RESPONSE_TYPE_NOT_ACCEPTABLE(9009, "Không thể trả về định dạng dữ liệu được yêu cầu", HttpStatus.NOT_ACCEPTABLE);
+    RESPONSE_TYPE_NOT_ACCEPTABLE(9009, "Không thể trả về định dạng dữ liệu được yêu cầu", HttpStatus.NOT_ACCEPTABLE),
+    LOGIN_RATE_LIMIT_EXCEEDED(9010, "Bạn đã gửi quá nhiều yêu cầu đăng nhập, vui lòng thử lại sau", HttpStatus.TOO_MANY_REQUESTS),
+    LOGIN_RATE_LIMIT_UNAVAILABLE(9011, "Tạm thời không thể kiểm tra giới hạn đăng nhập, vui lòng thử lại sau", HttpStatus.SERVICE_UNAVAILABLE);
 
     private final int code;
     private final String message;

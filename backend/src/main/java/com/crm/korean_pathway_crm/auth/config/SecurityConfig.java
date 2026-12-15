@@ -1,5 +1,7 @@
 package com.crm.korean_pathway_crm.auth.config;
 
+import com.crm.korean_pathway_crm.auth.filter.LoginRateLimitFilter;
+import com.crm.korean_pathway_crm.auth.service.LoginRateLimitService;
 import com.crm.korean_pathway_crm.auth.repository.InvalidatedTokenRepository;
 import com.crm.korean_pathway_crm.user.repository.UserRepository;
 import com.crm.korean_pathway_crm.user.entity.User;
@@ -9,8 +11,10 @@ import com.crm.korean_pathway_crm.role.repository.RoleRepository;
 import com.crm.korean_pathway_crm.exception.ErrorCode;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
+import io.micrometer.core.instrument.MeterRegistry;
 import tools.jackson.databind.json.JsonMapper;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -37,6 +41,7 @@ import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 
 import javax.crypto.spec.SecretKeySpec;
 import java.io.IOException;
@@ -54,6 +59,21 @@ import java.util.LinkedHashSet;
 @EnableMethodSecurity
 @EnableConfigurationProperties(JwtProperties.class)
 public class SecurityConfig {
+    @Bean
+    public LoginRateLimitFilter loginRateLimitFilter(LoginRateLimitService service,
+                                                      LoginRateLimitProperties properties,
+                                                      JsonMapper json, MeterRegistry metrics) {
+        return new LoginRateLimitFilter(service, properties, json, metrics);
+    }
+
+    @Bean
+    public FilterRegistrationBean<LoginRateLimitFilter> loginRateLimitFilterRegistration(LoginRateLimitFilter filter) {
+        // Filter chỉ chạy trong SecurityFilterChain, tránh Spring Boot đăng ký thêm ở servlet container.
+        FilterRegistrationBean<LoginRateLimitFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
+
     @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder(10);
@@ -169,8 +189,10 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtAuthenticationConverter converter,
                                                   BearerTokenResolver resolver, AuthenticationEntryPoint entryPoint,
-                                                  AccessDeniedHandler deniedHandler) throws Exception {
+                                                  AccessDeniedHandler deniedHandler,
+                                                  LoginRateLimitFilter loginRateLimitFilter) throws Exception {
         http
+                .addFilterBefore(loginRateLimitFilter, BearerTokenAuthenticationFilter.class)
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(authorize -> authorize
