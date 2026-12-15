@@ -104,6 +104,8 @@ jobs:
           trap 'docker logout ghcr.io' EXIT
 
           docker build \
+            --platform linux/amd64 \
+            --provenance=false \
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             --tag "$image" ./backend
