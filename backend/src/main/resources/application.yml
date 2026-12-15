@@ -69,6 +69,13 @@ logging:
     org.hibernate.SQL: WARN
 
 app:
+  bootstrap-admin:
+    # Chỉ bật một lần trên database mới. Không đặt thông tin đăng nhập thật trong Git.
+    enabled: ${BOOTSTRAP_ADMIN_ENABLED:false}
+    username: ${BOOTSTRAP_ADMIN_USERNAME:}
+    email: ${BOOTSTRAP_ADMIN_EMAIL:}
+    full-name: ${BOOTSTRAP_ADMIN_FULL_NAME:CRM System Administrator}
+    password: ${BOOTSTRAP_ADMIN_PASSWORD:}
   dashboard:
     cache:
       enabled: ${LEAD_DASHBOARD_CACHE_ENABLED:false}
