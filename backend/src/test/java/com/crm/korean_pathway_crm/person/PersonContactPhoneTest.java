@@ -7,6 +7,7 @@ import com.crm.korean_pathway_crm.person.repository.PersonContactRepository;
 import com.crm.korean_pathway_crm.person.service.PersonContactService;
 import com.crm.korean_pathway_crm.person.service.PhoneNormalizer;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 
@@ -22,7 +23,8 @@ import static org.mockito.Mockito.when;
 class PersonContactPhoneTest {
     private final PersonContactRepository repository = mock(PersonContactRepository.class);
     private final EntityManager entityManager = mock(EntityManager.class);
-    private final PersonContactService service = new PersonContactService(repository, new PhoneNormalizer(), entityManager);
+    private final PersonContactService service = new PersonContactService(repository, new PhoneNormalizer(), entityManager,
+            mock(JdbcTemplate.class));
 
     @Test
     void firstContactUsesCanonicalPhoneAndKeepsDisplayEmail() {

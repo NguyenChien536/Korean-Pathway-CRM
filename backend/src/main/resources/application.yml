@@ -10,6 +10,8 @@ spring:
     import:
       - optional:file:./backend/.local/jwt.properties
       - optional:file:./.local/jwt.properties
+      - optional:file:./backend/.local/db.properties
+      - optional:file:./.local/db.properties
   application:
     name: korean-pathway-crm
 

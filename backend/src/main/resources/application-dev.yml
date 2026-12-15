@@ -4,3 +4,9 @@ spring:
     locations:
       - classpath:db/migration
       - classpath:db/demo
+
+integration:
+  mock-webhook:
+    enabled: ${MOCK_WEBHOOK_ENABLED:false}
+    secret: ${MOCK_WEBHOOK_SECRET:}
+    worker-enabled: ${MOCK_WEBHOOK_WORKER_ENABLED:false}

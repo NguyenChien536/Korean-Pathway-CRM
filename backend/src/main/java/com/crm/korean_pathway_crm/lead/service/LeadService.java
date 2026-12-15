@@ -80,10 +80,11 @@ public class LeadService {
             throw new AppException(ErrorCode.PERSON_CONFIRMATION_INVALID);
         }
         User actor = currentActorService.requireCurrentActor();
-        String fullName = normalizeRequiredName(request.getFullName());
-        String nameForMatch = normalizeNameForMatch(fullName);
+        String fullName = LeadNames.normalizeRequiredName(request.getFullName());
+        String nameForMatch = LeadNames.normalizeNameForMatch(fullName);
 
         // Tìm các Person có cùng số. Person đã xóa mềm không tham gia so khớp.
+        personContactService.lockPhoneForLeadIntake(request.getPhone());
         List<PersonContact> contactsWithSamePhone = personContactService.findByPhone(request.getPhone());
         Map<UUID, PersonContact> contactsByPersonId = new LinkedHashMap<>();
         Map<UUID, PersonContact> matchingContacts = new LinkedHashMap<>();
@@ -93,7 +94,7 @@ public class LeadService {
                 continue;
             }
             contactsByPersonId.putIfAbsent(existing.getId(), contact);
-            if (normalizeNameForMatch(existing.getFullName()).equals(nameForMatch)) {
+            if (LeadNames.normalizeNameForMatch(existing.getFullName()).equals(nameForMatch)) {
                 matchingContacts.putIfAbsent(existing.getId(), contact);
             }
         }
@@ -357,18 +358,4 @@ public class LeadService {
     }
 
 
-    private String normalizeRequiredName(String value) {
-        if (value == null) {
-            throw new AppException(ErrorCode.INVALID_REQUEST);
-        }
-        String normalized = value.replaceAll("(?U)\\s+", " ").strip();
-        if (normalized.length() < 2 || normalized.length() > 200) {
-            throw new AppException(ErrorCode.INVALID_REQUEST);
-        }
-        return normalized;
-    }
-
-    private String normalizeNameForMatch(String fullName) {
-        return normalizeRequiredName(fullName).toLowerCase(Locale.ROOT);
-    }
 }
