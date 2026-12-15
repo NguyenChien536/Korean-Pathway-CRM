@@ -7,6 +7,7 @@ import com.crm.korean_pathway_crm.person.repository.PersonRepository;
 import com.crm.korean_pathway_crm.role.repository.RoleRepository;
 import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileCreationRequest;
 import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileStatusCancelRequest;
+import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileStatusCompleteRequest;
 import com.crm.korean_pathway_crm.studentprofile.enums.StudentProfileStatus;
 import com.crm.korean_pathway_crm.studentprofile.service.StudentProfileService;
 import com.crm.korean_pathway_crm.studentprofile.service.StudentProfileStageService;
@@ -307,6 +308,146 @@ class StudentProfilePostgresIntegrationTest {
         } finally {
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void completionWritesBothHistoriesAndReturnsClosingTimeOnMigratedPostgres() {
+        var profile = createProfile();
+        loginForUpdate(profile.getCounselorId());
+        var request = completeRequest(profile);
+        request.setReason("  Đã xác nhận bay  ");
+
+        var result = statusService.complete(profile.getId(), request);
+
+        assertThat(result.getStatus()).isEqualTo(StudentProfileStatus.COMPLETED);
+        assertThat(result.getStageId()).isEqualTo(targetStage(profile.getPipelineId(), "DEPARTED"));
+        assertThat(result.getClosedAt()).isNotNull();
+        var stored = profiles.findById(profile.getId()).orElseThrow();
+        assertThat(stored.getClosedAt()).isEqualToIgnoringNanos(result.getClosedAt());
+        assertThat(stored.getUpdatedBy()).isEqualTo(profile.getCounselorId());
+        assertThat(countStatusHistory(profile.getId())).isEqualTo(2);
+        assertThat(countHistory(profile.getId())).isEqualTo(2);
+        assertThat(jdbc.queryForObject("""
+                select reason from student_profile_status_history
+                where student_profile_id = ? and to_status = 'COMPLETED'
+                """, String.class, profile.getId())).isEqualTo("Đã xác nhận bay");
+    }
+
+    @Test
+    void failureAfterFlushRollsBackCompletionAndBothHistories() {
+        var profile = createProfile();
+        loginForUpdate(profile.getCounselorId());
+        doThrow(new IllegalStateException("Simulated completion response failure"))
+                .when(mapper).toResponse(any(StudentProfile.class));
+
+        assertThatThrownBy(() -> statusService.complete(profile.getId(), completeRequest(profile)))
+                .isInstanceOf(IllegalStateException.class);
+
+        var stored = profiles.findById(profile.getId()).orElseThrow();
+        assertThat(stored.getStatus()).isEqualTo(StudentProfileStatus.OPEN);
+        assertThat(stored.getStageId()).isEqualTo(profile.getStageId());
+        assertThat(stored.getClosedAt()).isNull();
+        assertThat(countStatusHistory(profile.getId())).isEqualTo(1);
+        assertThat(countHistory(profile.getId())).isEqualTo(1);
+    }
+
+    @Test
+    @Timeout(30)
+    void simultaneousCompletionsWriteOnlyOneTransition() throws Exception {
+        var profile = createProfile();
+        var ready = new CountDownLatch(2);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var first = executor.submit(() -> updateAfterBothReady(profile, ready,
+                    () -> statusService.complete(profile.getId(), completeRequest(profile))));
+            var second = executor.submit(() -> updateAfterBothReady(profile, ready,
+                    () -> statusService.complete(profile.getId(), completeRequest(profile))));
+            assertThat(List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS)))
+                    .containsExactly("OK", "OK");
+            var stored = profiles.findById(profile.getId()).orElseThrow();
+            assertThat(stored.getStatus()).isEqualTo(StudentProfileStatus.COMPLETED);
+            assertThat(stored.getStageId()).isEqualTo(targetStage(profile.getPipelineId(), "DEPARTED"));
+            assertThat(stored.getClosedAt()).isNotNull();
+            assertThat(countStatusHistory(profile.getId())).isEqualTo(2);
+            assertThat(countHistory(profile.getId())).isEqualTo(2);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    @Timeout(30)
+    void completionAndStageMoveCannotOverwriteEachOther() throws Exception {
+        var profile = createProfile();
+        UUID translation = targetStage(profile.getPipelineId(), "TRANSLATION");
+        var ready = new CountDownLatch(2);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var complete = executor.submit(() -> updateAfterBothReady(profile, ready,
+                    () -> statusService.complete(profile.getId(), completeRequest(profile))));
+            var move = executor.submit(() -> updateAfterBothReady(profile, ready,
+                    () -> stageService.updateStage(profile.getId(), change(profile.getStageId(), translation))));
+            String completeResult = complete.get(20, TimeUnit.SECONDS);
+            String moveResult = move.get(20, TimeUnit.SECONDS);
+            var stored = profiles.findById(profile.getId()).orElseThrow();
+
+            if ("OK".equals(completeResult)) {
+                assertThat(moveResult).isEqualTo(ErrorCode.PROFILE_NOT_MODIFIABLE.name());
+                assertThat(stored.getStatus()).isEqualTo(StudentProfileStatus.COMPLETED);
+                assertThat(stored.getStageId()).isEqualTo(targetStage(profile.getPipelineId(), "DEPARTED"));
+                assertThat(stored.getClosedAt()).isNotNull();
+                assertThat(countStatusHistory(profile.getId())).isEqualTo(2);
+            } else {
+                assertThat(completeResult).isEqualTo(ErrorCode.CONCURRENT_MODIFICATION.name());
+                assertThat(moveResult).isEqualTo("OK");
+                assertThat(stored.getStatus()).isEqualTo(StudentProfileStatus.OPEN);
+                assertThat(stored.getStageId()).isEqualTo(translation);
+                assertThat(stored.getClosedAt()).isNull();
+                assertThat(countStatusHistory(profile.getId())).isEqualTo(1);
+            }
+            assertThat(countHistory(profile.getId())).isEqualTo(2);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    @Timeout(30)
+    void completionAndCancellationHaveOnlyOneWinner() throws Exception {
+        var profile = createProfile();
+        var ready = new CountDownLatch(2);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var complete = executor.submit(() -> updateAfterBothReady(profile, ready,
+                    () -> statusService.complete(profile.getId(), completeRequest(profile))));
+            var cancel = executor.submit(() -> updateAfterBothReady(profile, ready,
+                    () -> statusService.cancel(profile.getId(), cancelRequest(profile))));
+            String completeResult = complete.get(20, TimeUnit.SECONDS);
+            String cancelResult = cancel.get(20, TimeUnit.SECONDS);
+            var stored = profiles.findById(profile.getId()).orElseThrow();
+            if ("OK".equals(completeResult)) {
+                assertThat(cancelResult).isEqualTo(ErrorCode.PROFILE_CANCEL_NOT_ALLOWED.name());
+                assertThat(stored.getStatus()).isEqualTo(StudentProfileStatus.COMPLETED);
+                assertThat(stored.getStageId()).isEqualTo(targetStage(profile.getPipelineId(), "DEPARTED"));
+            } else {
+                assertThat(completeResult).isEqualTo(ErrorCode.PROFILE_COMPLETE_NOT_ALLOWED.name());
+                assertThat(cancelResult).isEqualTo("OK");
+                assertThat(stored.getStatus()).isEqualTo(StudentProfileStatus.CANCELLED);
+                assertThat(stored.getStageId()).isEqualTo(targetStage(profile.getPipelineId(), "CANCELLED"));
+            }
+            assertThat(stored.getClosedAt()).isNotNull();
+            assertThat(countStatusHistory(profile.getId())).isEqualTo(2);
+            assertThat(countHistory(profile.getId())).isEqualTo(2);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private StudentProfileStatusCompleteRequest completeRequest(StudentProfileResponse profile) {
+        var request = new StudentProfileStatusCompleteRequest();
+        request.setExpectedStatus(StudentProfileStatus.OPEN);
+        request.setExpectedStageId(UUID.fromString(profile.getStageId().toString()));
+        return request;
     }
 
     private StudentProfileStatusCancelRequest cancelRequest(StudentProfileResponse profile) {
