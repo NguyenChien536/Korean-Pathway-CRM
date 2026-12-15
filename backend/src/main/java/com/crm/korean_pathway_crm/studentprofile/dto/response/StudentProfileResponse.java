@@ -11,6 +11,7 @@ import java.util.UUID;
 @Setter
 public class StudentProfileResponse {
     private UUID id;
+    private Long version;
     private UUID customerId;
     private String profileNumber;
     private UUID pipelineId;
