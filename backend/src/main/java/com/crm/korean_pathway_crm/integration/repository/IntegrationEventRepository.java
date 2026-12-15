@@ -1,5 +1,6 @@
 package com.crm.korean_pathway_crm.integration.repository;
 
+import com.crm.korean_pathway_crm.integration.enums.WorkerOutcome;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -65,7 +66,7 @@ public class IntegrationEventRepository {
                     attempts = CASE WHEN next_event.exhausted THEN e.attempts ELSE e.attempts + 1 END,
                     lease_until = CASE WHEN NOT next_event.exhausted
                                        THEN (now() AT TIME ZONE 'UTC') + interval '60 seconds' END,
-                    processed_at = CASE WHEN next_event.exhausted THEN (now() AT TIME ZONE 'UTC') END,
+                    processed_at = CASE WHEN next_event.exhausted THEN (clock_timestamp() AT TIME ZONE 'UTC') END,
                     last_error_code = CASE WHEN next_event.exhausted THEN 'LEASE_EXPIRED' ELSE e.last_error_code END
                 FROM next_event
                 WHERE e.id = next_event.id
@@ -90,28 +91,66 @@ public class IntegrationEventRepository {
                 claim.id(), claim.attempt()).stream().findFirst();
     }
 
-    public void finish(Claim claim, UUID leadId, UUID activityId, String reviewReason) {
+    public LocalDateTime finish(Claim claim, UUID leadId, UUID activityId, String reviewReason) {
         String sql = """
                 UPDATE integration_events
-                SET state = ?, processed_at = (now() AT TIME ZONE 'UTC'), lease_until = NULL,
+                SET state = ?, processed_at = (clock_timestamp() AT TIME ZONE 'UTC'), lease_until = NULL,
                     lead_id = ?, activity_id = ?, last_error_code = ?
                 WHERE id = ? AND state = 'PROCESSING' AND attempts = ?
+                RETURNING processed_at
                 """;
-        jdbcTemplate.update(sql, reviewReason == null ? "DONE" : "REVIEW",
+        return jdbcTemplate.queryForObject(sql, (row, rowNumber) -> row.getObject(1, LocalDateTime.class),
+                reviewReason == null ? "DONE" : "REVIEW",
                 leadId, activityId, reviewReason, claim.id(), claim.attempt());
     }
 
-    public void recordFailure(Claim claim, String errorCode) {
+    public WorkerOutcome recordFailure(Claim claim, String errorCode) {
         boolean exhausted = claim.attempt() >= MAX_ATTEMPTS;
         String sql = """
                 UPDATE integration_events
                 SET state = ?, last_error_code = ?, lease_until = NULL,
                     next_attempt_at = (now() AT TIME ZONE 'UTC') + (? * interval '1 second'),
-                    processed_at = CASE WHEN ? THEN (now() AT TIME ZONE 'UTC') END
+                    processed_at = CASE WHEN ? THEN (clock_timestamp() AT TIME ZONE 'UTC') END
                 WHERE id = ? AND state = 'PROCESSING' AND attempts = ?
                 """;
-        jdbcTemplate.update(sql, exhausted ? "DEAD" : "RETRY", errorCode,
+        int updated = jdbcTemplate.update(sql, exhausted ? "DEAD" : "RETRY", errorCode,
                 10 * claim.attempt(), exhausted, claim.id(), claim.attempt());
+        if (updated == 0) {
+            return WorkerOutcome.STALE;
+        }
+        return exhausted ? WorkerOutcome.DEAD : WorkerOutcome.RETRY;
+    }
+
+    public QueueSnapshot readMockQueueSnapshot() {
+        // Dùng cùng mốc UTC cho tất cả điều kiện để số đếm nhất quán trong mỗi lần đọc.
+        String sql = """
+                WITH observed AS (
+                    SELECT statement_timestamp() AT TIME ZONE 'UTC' AS observed_at
+                ),
+                queue AS (
+                    SELECT state, received_at, observed_at, next_attempt_at, lease_until,
+                           state IN ('PENDING', 'RETRY') AND next_attempt_at <= observed_at AS ready
+                    FROM integration_events CROSS JOIN observed
+                    WHERE provider = 'MOCK' AND state <> 'DONE'
+                )
+                SELECT count(*) FILTER (WHERE ready) AS ready,
+                       count(*) FILTER (WHERE state = 'RETRY' AND next_attempt_at > observed_at) AS retry_waiting,
+                       count(*) FILTER (WHERE state = 'PROCESSING' AND lease_until > observed_at) AS processing,
+                       count(*) FILTER (WHERE state = 'PROCESSING' AND lease_until <= observed_at) AS lease_expired,
+                       count(*) FILTER (WHERE state = 'REVIEW') AS review,
+                       count(*) FILTER (WHERE state = 'DEAD') AS dead,
+                       COALESCE(max(EXTRACT(EPOCH FROM observed_at - received_at)) FILTER (WHERE ready), 0)
+                           AS oldest_ready_seconds
+                FROM queue
+                """;
+        return jdbcTemplate.queryForObject(sql, (row, rowNumber) -> new QueueSnapshot(
+                row.getLong("ready"), row.getLong("retry_waiting"), row.getLong("processing"),
+                row.getLong("lease_expired"), row.getLong("review"), row.getLong("dead"),
+                row.getDouble("oldest_ready_seconds")));
+    }
+
+    public record QueueSnapshot(long ready, long retryWaiting, long processing, long leaseExpired,
+                                long review, long dead, double oldestReadySeconds) {
     }
 
     public record Claim(UUID id, int attempt, boolean exhausted) {

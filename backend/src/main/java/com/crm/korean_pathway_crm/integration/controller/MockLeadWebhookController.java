@@ -4,10 +4,12 @@ import com.crm.korean_pathway_crm.exception.AppException;
 import com.crm.korean_pathway_crm.exception.ErrorCode;
 import com.crm.korean_pathway_crm.integration.dto.request.MockLeadWebhookRequest;
 import com.crm.korean_pathway_crm.integration.dto.response.MockLeadWebhookResponse;
+import com.crm.korean_pathway_crm.integration.metrics.MockWebhookMetrics;
 import com.crm.korean_pathway_crm.integration.service.MockLeadWebhookService;
 import com.crm.korean_pathway_crm.user.dto.response.ApiResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Validator;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
@@ -32,6 +34,7 @@ import java.util.HexFormat;
 @RestController
 @Profile("dev")
 @ConditionalOnProperty(name = "integration.mock-webhook.enabled", havingValue = "true")
+@Slf4j
 public class MockLeadWebhookController {
     public static final String PATH = "/api/v1/webhooks/mock/leads";
     private static final int MAX_BODY_BYTES = 8 * 1024;
@@ -41,8 +44,10 @@ public class MockLeadWebhookController {
     private final ObjectReader requestReader;
     private final Validator validator;
     private final SecretKeySpec signingKey;
+    private final MockWebhookMetrics metrics;
 
     public MockLeadWebhookController(MockLeadWebhookService service, JsonMapper json, Validator validator,
+                                     MockWebhookMetrics metrics,
                                      @Value("${integration.mock-webhook.secret}") String secret) {
         if (secret.isBlank()) {
             throw new IllegalStateException("MOCK_WEBHOOK_SECRET must be set when the mock webhook is enabled");
@@ -52,6 +57,7 @@ public class MockLeadWebhookController {
                 .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         this.validator = validator;
         this.signingKey = new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), HMAC_ALGORITHM);
+        this.metrics = metrics;
     }
 
     @PostMapping(path = PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -77,6 +83,9 @@ public class MockLeadWebhookController {
         }
 
         MockLeadWebhookResponse result = service.receive(request);
+        // Service đã commit. requestId có sẵn trong MDC của luồng HTTP.
+        metrics.accepted(result.duplicate());
+        log.info("Mock webhook accepted: eventId={} duplicate={}", result.eventId(), result.duplicate());
         return ResponseEntity.accepted().body(ApiResponse.<MockLeadWebhookResponse>builder().result(result).build());
     }
 

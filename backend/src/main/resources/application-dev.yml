@@ -10,3 +10,9 @@ integration:
     enabled: ${MOCK_WEBHOOK_ENABLED:false}
     secret: ${MOCK_WEBHOOK_SECRET:}
     worker-enabled: ${MOCK_WEBHOOK_WORKER_ENABLED:false}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
