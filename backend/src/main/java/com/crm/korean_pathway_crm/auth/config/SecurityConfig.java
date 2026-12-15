@@ -205,6 +205,8 @@ public class SecurityConfig {
                             .requestMatchers(HttpMethod.POST,
                                     "/api/v1/auth/token", "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll()
                             .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**", "/actuator/health").permitAll();
+                    authorize.requestMatchers("/actuator/metrics", "/actuator/metrics/**")
+                            .hasRole("SYSTEM_ADMIN");
                     if (mockWebhookEnabled) {
                         authorize.requestMatchers(HttpMethod.POST, MockLeadWebhookController.PATH).permitAll();
                     }

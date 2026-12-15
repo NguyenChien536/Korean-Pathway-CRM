@@ -1,6 +1,7 @@
 package com.crm.korean_pathway_crm.integration;
 
 import com.crm.korean_pathway_crm.integration.repository.IntegrationEventRepository;
+import com.crm.korean_pathway_crm.integration.enums.WorkerOutcome;
 import com.crm.korean_pathway_crm.integration.repository.IntegrationEventRepository.Claim;
 import com.crm.korean_pathway_crm.integration.service.MockLeadEventProcessor;
 import org.junit.jupiter.api.Test;
@@ -46,6 +47,7 @@ class MockLeadWorkerPostgresIntegrationTest {
         String fullName = "Webhook worker " + eventId;
         String metadata = json.writeValueAsString(Map.of("fullName", fullName, "phone", phone));
         assertThat(inbox.insertIfAbsent(eventId, "MOCK", "worker-test", eventId.toString(), metadata)).isOne();
+        assertThat(inbox.readMockQueueSnapshot().ready()).isOne();
 
         Claim first = inbox.claimNextMockEvent().orElseThrow();
         assertThat(first.id()).isEqualTo(eventId);
@@ -58,20 +60,25 @@ class MockLeadWorkerPostgresIntegrationTest {
                 .isZero();
         assertThat(state(eventId)).isEqualTo("PROCESSING");
 
-        inbox.recordFailure(first, "PROCESSING_FAILED");
+        assertThat(inbox.recordFailure(first, "PROCESSING_FAILED")).isEqualTo(WorkerOutcome.RETRY);
         assertThat(state(eventId)).isEqualTo("RETRY");
+        assertThat(inbox.readMockQueueSnapshot().retryWaiting()).isOne();
         assertThat(inbox.claimNextMockEvent()).isEmpty();
         jdbc.update("UPDATE integration_events SET next_attempt_at = received_at WHERE id = ?", eventId);
         Claim interrupted = inbox.claimNextMockEvent().orElseThrow();
         assertThat(interrupted.attempt()).isEqualTo(2);
 
         jdbc.update("UPDATE integration_events SET lease_until = received_at WHERE id = ?", eventId);
+        assertThat(inbox.readMockQueueSnapshot().leaseExpired()).isOne();
         Claim recovered = inbox.claimNextMockEvent().orElseThrow();
         assertThat(recovered.attempt()).isEqualTo(3);
-        processor.process(interrupted);
+        assertThat(processor.process(interrupted).outcome()).isEqualTo(WorkerOutcome.STALE);
+        assertThat(inbox.recordFailure(interrupted, "PROCESSING_FAILED")).isEqualTo(WorkerOutcome.STALE);
         assertThat(countContacts(phone)).isZero();
 
-        processor.process(recovered);
+        var result = processor.process(recovered);
+        assertThat(result.outcome()).isEqualTo(WorkerOutcome.DONE);
+        assertThat(result.endToEnd()).isPositive();
         assertThat(state(eventId)).isEqualTo("DONE");
         assertThat(countContacts(phone)).isOne();
         assertThat(jdbc.queryForObject("SELECT lead_id FROM integration_events WHERE id = ?", UUID.class, eventId))

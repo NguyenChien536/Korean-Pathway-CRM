@@ -6,6 +6,7 @@ import com.crm.korean_pathway_crm.activity.repository.ActivityRepository;
 import com.crm.korean_pathway_crm.customer.entity.Customer;
 import com.crm.korean_pathway_crm.customer.repository.CustomerRepository;
 import com.crm.korean_pathway_crm.exception.AppException;
+import com.crm.korean_pathway_crm.integration.enums.WorkerOutcome;
 import com.crm.korean_pathway_crm.integration.repository.IntegrationEventRepository;
 import com.crm.korean_pathway_crm.integration.repository.IntegrationEventRepository.Claim;
 import com.crm.korean_pathway_crm.integration.repository.IntegrationEventRepository.MockEvent;
@@ -27,6 +28,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -44,11 +47,11 @@ public class MockLeadEventProcessor {
     private final ApplicationEventPublisher events;
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void process(Claim claim) {
+    public ProcessingResult process(Claim claim) {
         // Giữ khóa event đến lúc commit. Attempt cũ mất quyền ghi khi event đã được lấy lại.
         MockEvent event = inbox.lockClaimedEvent(claim).orElse(null);
         if (event == null) {
-            return;
+            return new ProcessingResult(WorkerOutcome.STALE, null);
         }
 
         String fullName;
@@ -57,8 +60,7 @@ public class MockLeadEventProcessor {
             fullName = LeadNames.normalizeRequiredName(event.fullName());
             phone = phoneNormalizer.normalize(event.phone());
         } catch (AppException exception) {
-            inbox.finish(claim, null, null, "INVALID_CONTACT");
-            return;
+            return finish(claim, event, null, null, "INVALID_CONTACT");
         }
 
         contacts.lockPhoneForLeadIntake(phone);
@@ -69,8 +71,7 @@ public class MockLeadEventProcessor {
                 .toList();
         if (samePhone.isEmpty()) {
             UUID leadId = createUnassignedLead(null, fullName, phone);
-            inbox.finish(claim, leadId, null, null);
-            return;
+            return finish(claim, event, leadId, null, null);
         }
 
         String nameForMatch = LeadNames.normalizeNameForMatch(fullName);
@@ -78,8 +79,7 @@ public class MockLeadEventProcessor {
                 .filter(person -> LeadNames.normalizeNameForMatch(person.getFullName()).equals(nameForMatch))
                 .toList();
         if (matching.size() != 1) {
-            inbox.finish(claim, null, null, matching.isEmpty() ? "SHARED_PHONE" : "AMBIGUOUS_PERSON");
-            return;
+            return finish(claim, event, null, null, matching.isEmpty() ? "SHARED_PHONE" : "AMBIGUOUS_PERSON");
         }
 
         UUID personId = matching.get(0).getId();
@@ -88,16 +88,23 @@ public class MockLeadEventProcessor {
         Customer customer = customers.findByPersonId(personId).orElse(null);
         if (customer != null) {
             UUID activityId = saveInquiry(event, null, customer.getId(), customer.getAssignedTo());
-            inbox.finish(claim, null, activityId, null);
-        } else if (openLead != null) {
-            UUID activityId = saveInquiry(event, openLead.getId(), null, openLead.getAssignedTo());
-            inbox.finish(claim, openLead.getId(), activityId, null);
-        } else if (leads.existsByPersonIdAndDeletedAtIsNull(personId)) {
-            inbox.finish(claim, null, null, "PREVIOUS_LEAD_CLOSED");
-        } else {
-            UUID leadId = createUnassignedLead(personId, fullName, phone);
-            inbox.finish(claim, leadId, null, null);
+            return finish(claim, event, null, activityId, null);
         }
+        if (openLead != null) {
+            UUID activityId = saveInquiry(event, openLead.getId(), null, openLead.getAssignedTo());
+            return finish(claim, event, openLead.getId(), activityId, null);
+        }
+        if (leads.existsByPersonIdAndDeletedAtIsNull(personId)) {
+            return finish(claim, event, null, null, "PREVIOUS_LEAD_CLOSED");
+        }
+        UUID leadId = createUnassignedLead(personId, fullName, phone);
+        return finish(claim, event, leadId, null, null);
+    }
+
+    private ProcessingResult finish(Claim claim, MockEvent event, UUID leadId, UUID activityId, String reviewReason) {
+        LocalDateTime processedAt = inbox.finish(claim, leadId, activityId, reviewReason);
+        WorkerOutcome outcome = reviewReason == null ? WorkerOutcome.DONE : WorkerOutcome.REVIEW;
+        return new ProcessingResult(outcome, Duration.between(event.receivedAt(), processedAt));
     }
 
     private UUID createUnassignedLead(UUID personId, String fullName, String phone) {
@@ -128,5 +135,8 @@ public class MockLeadEventProcessor {
                 .summary("Khách gửi lại form quan tâm qua webhook mô phỏng.")
                 .occurredAt(event.receivedAt())
                 .build()).getId();
+    }
+
+    public record ProcessingResult(WorkerOutcome outcome, Duration endToEnd) {
     }
 }
