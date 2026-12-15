@@ -2,6 +2,28 @@
 
 Korean Pathway CRM is a single-organization CRM backend for a Korean study-abroad consulting center. The project is being developed as a learning and portfolio project, one business module at a time.
 
+## Try the backend demo
+
+Use Docker Desktop with Linux containers and run these commands from the repository root in PowerShell.
+
+```powershell
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+notepad .env
+```
+
+Set `DB_PASSWORD`, `JWT_SIGNER_KEY` (at least 64 UTF-8 bytes), and `MOCK_WEBHOOK_SECRET` in the ignored `.env` file. The example uses the `dev` profile, fictional data, and the local mock webhook and worker. The backend binds to `127.0.0.1:18081` by default.
+
+```powershell
+docker compose up --build --wait
+./backend/scripts/demo-webhook-lead.ps1
+```
+
+The demo logs in as the local System Admin, sends the same signed submission twice, verifies that both responses reference one integration event, waits for the worker to create an unassigned `OPEN` Lead, then reads the Lead through the authenticated API. Each run adds a fictional Lead to the local demo database.
+
+- [OpenAPI UI on the local demo](http://localhost:18081/crm-korean/swagger-ui/index.html)
+- [Webhook metrics and a PostgreSQL backup/restore drill](backend/OPS-07.md)
+- [Lead Dashboard API and reproducible benchmark](backend/DASHBOARD.md)
+
 ## Current implementation
 
 The current backend includes:
@@ -13,9 +35,13 @@ The current backend includes:
 - Role-based permissions. Each user has one role; a user's permissions come from that role. Permission codes are application-managed reference data.
 - PostgreSQL schema migrations managed by Flyway, including reference data and optional local demo fixtures.
 - Shared API response and exception handling.
+- Lead intake, assignment, stage transitions and consultation activities, plus conversion to a Customer after a contract is recorded.
+- Customer management and Student Profile creation, updates, stage changes and closure.
 - Lead dashboard for Manager and System Admin, with optional Redis caching and a paginated Lead drill-down. [API and benchmark](backend/DASHBOARD.md)
+- Simulated Lead webhooks with signature verification, PostgreSQL deduplication, and a background worker with bounded retries and expiring leases.
+- Docker Compose for local development, with PostgreSQL, Redis, app health checks, and dev-only authenticated webhook metrics.
 
-The CRM domain schema includes people, leads, customers, student profiles, school applications, documents, activities, tasks and financial records. Their tables are not evidence that the corresponding business APIs are implemented. Lead capture integrations, omnichannel inbox, Kanban UI, document storage, financial workflows, reports and a frontend remain planned work.
+The CRM domain schema also models school applications, documents, tasks and financial records. Live Facebook/Zalo integration, omnichannel messaging, public hosting and a frontend are planned.
 
 ## Technology
 
@@ -25,7 +51,7 @@ The CRM domain schema includes people, leads, customers, student profiles, schoo
 - MapStruct
 - Maven Wrapper
 
-This is currently a backend-only repository. There is no `frontend` directory yet. Docker-based deployment and a public demo are also future work.
+The sections below cover running the backend directly on Windows and calling its APIs.
 
 ## Requirements
 
@@ -102,5 +128,3 @@ Versioned migration files are in `backend/src/main/resources/db/migration`:
 - [API data, error and logging conventions](backend/API_DATA_CONVENTIONS.md)
 - [Lead access policy](backend/LEAD_ACCESS_POLICY.md)
 - [Person contact policy for Lead creation](backend/PERSON_CONTACT_POLICY.md)
-- [Requirements and use cases](docs/SRSReport.md)
-- [Technical implementation roadmap](docs/ROADMAP_TRIEN_KHAI.md)
