@@ -9,6 +9,7 @@ import com.crm.korean_pathway_crm.user.dto.response.ApiResponse;
 import com.crm.korean_pathway_crm.role.enums.RoleStatus;
 import com.crm.korean_pathway_crm.role.repository.RoleRepository;
 import com.crm.korean_pathway_crm.exception.ErrorCode;
+import com.crm.korean_pathway_crm.integration.controller.MockLeadWebhookController;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -17,6 +18,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -190,17 +192,24 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtAuthenticationConverter converter,
                                                   BearerTokenResolver resolver, AuthenticationEntryPoint entryPoint,
                                                   AccessDeniedHandler deniedHandler,
-                                                  LoginRateLimitFilter loginRateLimitFilter) throws Exception {
+                                                  LoginRateLimitFilter loginRateLimitFilter,
+                                                  Environment environment) throws Exception {
+        boolean mockWebhookEnabled = environment.matchesProfiles("dev")
+                && environment.getProperty("integration.mock-webhook.enabled", Boolean.class, false);
         http
                 .addFilterBefore(loginRateLimitFilter, BearerTokenAuthenticationFilter.class)
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(authorize -> authorize
-                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        .requestMatchers(HttpMethod.POST,
-                                "/api/v1/auth/token", "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll()
-                        .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**", "/actuator/health").permitAll()
-                        .anyRequest().authenticated())
+                .authorizeHttpRequests(authorize -> {
+                    authorize.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                            .requestMatchers(HttpMethod.POST,
+                                    "/api/v1/auth/token", "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll()
+                            .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**", "/actuator/health").permitAll();
+                    if (mockWebhookEnabled) {
+                        authorize.requestMatchers(HttpMethod.POST, MockLeadWebhookController.PATH).permitAll();
+                    }
+                    authorize.anyRequest().authenticated();
+                })
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(entryPoint).accessDeniedHandler(deniedHandler))
                 .oauth2ResourceServer(resourceServer -> resourceServer
                         .bearerTokenResolver(resolver)

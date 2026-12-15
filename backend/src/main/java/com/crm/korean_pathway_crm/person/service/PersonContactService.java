@@ -9,8 +9,10 @@ import com.crm.korean_pathway_crm.person.repository.PersonContactRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.util.StringUtils;
 
 import java.util.Collection;
@@ -24,6 +26,16 @@ public class PersonContactService {
     private final PersonContactRepository personContactRepository;
     private final PhoneNormalizer phoneNormalizer;
     private final EntityManager entityManager;
+    private final JdbcTemplate jdbc;
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockPhoneForLeadIntake(String phone) {
+        String normalized = phoneNormalizer.normalize(phone);
+        // Hai luồng tạo Lead cùng số phải chờ nhau trước khi tìm Person.
+        // Khóa theo transaction nên PostgreSQL tự nhả khi commit hoặc rollback.
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
+                result -> { }, "lead-intake:" + normalized);
+    }
 
     @Transactional(readOnly = true)
     public List<PersonContact> findByPhone(String phone) {
