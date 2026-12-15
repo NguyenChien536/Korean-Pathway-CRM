@@ -7,7 +7,7 @@ Korean Pathway CRM is a single-organization CRM backend for a Korean study-abroa
 The current backend includes:
 
 - Username/password authentication with BCrypt and JWT access tokens.
-- Refresh-token rotation and logout/revocation.
+- Refresh-token rotation and logout/revocation, with [optional Redis caching for revoked access-token IDs](backend/DEVELOPMENT.md#cache-revoked-access-token-ids).
 - Optional Redis-backed login rate limiting with atomic counters, HTTP 429/Retry-After and fail-closed HTTP 503 handling. See [the setup and behavior](backend/LOGIN_RATE_LIMITING.md).
 - User administration, personal profile updates, password changes, filtering and pagination.
 - Role-based permissions. Each user has one role; a user's permissions come from that role. Permission codes are application-managed reference data.

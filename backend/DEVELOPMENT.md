@@ -2,6 +2,16 @@
 
 For the optional Redis login quota, configuration, HTTP errors and test commands, see [LOGIN_RATE_LIMITING.md](LOGIN_RATE_LIMITING.md).
 
+## Cache revoked access-token IDs
+
+Set `JWT_REVOCATION_CACHE_ENABLED=true` in the backend process or IntelliJ Run Configuration to enable the JTI cache. It uses the same `REDIS_HOST` and `REDIS_PORT` as the login limiter. The switch defaults to false. Use a distinct `JWT_ISSUER` for each environment that shares Redis.
+
+On logout, the backend verifies the access token, writes its JTI and signed expiry to PostgreSQL, and revokes the supplied refresh token in the same transaction. After commit, it sets `crm:auth:revoked-jti:<issuer>:<jti>` in Redis with the remaining lifetime of the access token. The value is a marker and Redis expires the key automatically. The cleanup job still removes expired PostgreSQL rows.
+
+Protected requests and introspection use the same JWT validator. A cached JTI is rejected immediately. A cache miss or Redis error still checks PostgreSQL, including revocations recorded before Redis was enabled. PostgreSQL remains the source of truth. Redis can skip a PostgreSQL lookup for a cached revoked token. Active tokens still require the usual database checks.
+
+To verify with Postman, log in on a disposable local database, send the access and refresh tokens to `POST /api/v1/auth/logout`, then reuse the revoked access token with `GET /api/v1/users/me`. The protected request returns 401 and the revoked refresh token cannot be rotated. The integration tests check the rollback, TTL, Redis outage and concurrent logout cases using the Redis and PostgreSQL test variables set by Backend CI.
+
 ## Enable demo data
 
 The normal Flyway migrations create the schema and reference data, but intentionally do not create an account with a known password. To bootstrap a local account and load demo data, activate the `dev` Spring profile. `ApplicationInitConfig` creates the local admin after Flyway has run; this profile also adds the repeatable migration in `src/main/resources/db/demo` to Flyway's locations.

@@ -27,6 +27,8 @@ public class JwtProperties {
     @Min(1)
     private long refreshExpiration = 604800;
 
+    private boolean revocationCacheEnabled;
+
     @AssertTrue(message = "JWT_SIGNER_KEY must contain at least 64 UTF-8 bytes for HS512; run backend/scripts/initialize-local-jwt.ps1 to create a local key")
     public boolean isSigningKeyValid() {
         return signerKey == null || signerKey.isBlank()
