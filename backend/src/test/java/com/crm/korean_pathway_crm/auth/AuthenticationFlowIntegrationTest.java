@@ -91,7 +91,7 @@ class AuthenticationFlowIntegrationTest {
                 .containsEntry("roleName", role.getName())
                 .containsEntry("active", true);
         assertThat(profile.keySet()).containsExactlyInAnyOrder(
-                "id", "username", "email", "fullName", "phone", "roleId", "roleCode", "roleName",
+                "id", "version", "username", "email", "fullName", "phone", "roleId", "roleCode", "roleName",
                 "active", "lastLoginAt", "createdAt", "updatedAt", "createdById", "updatedById");
 
         String suffix = UUID.randomUUID().toString();
@@ -171,6 +171,7 @@ class AuthenticationFlowIntegrationTest {
             role.setStatus(RoleStatus.INACTIVE);
             roles.saveAndFlush(role);
         } else {
+            user = users.findById(user.getId()).orElseThrow();
             if (state.equals("inactive-user")) {
                 user.setActive(false);
             } else {
@@ -231,6 +232,7 @@ class AuthenticationFlowIntegrationTest {
             role.setStatus(RoleStatus.INACTIVE);
             roles.saveAndFlush(role);
         } else {
+            user = users.findById(user.getId()).orElseThrow();
             switch (state) {
                 case "inactive-user" -> user.setActive(false);
                 case "locked-user" -> user.setLockedUntil(LocalDateTime.now(ZoneOffset.UTC).plusMinutes(15));
@@ -374,7 +376,7 @@ class AuthenticationFlowIntegrationTest {
         assertThat(duplicate.statusCode()).isEqualTo(409);
         assertThat(json.readValue(duplicate.body(), Map.class)).containsEntry("code", 2004);
 
-        HttpResponse<String> protectedRole = client.send(HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/roles/" + admin.getId()))
+        HttpResponse<String> protectedRole = client.send(HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/roles/" + admin.getId() + "?expectedVersion=" + roles.findById(admin.getId()).orElseThrow().getVersion()))
                 .header("Authorization", "Bearer " + access).DELETE().build(), HttpResponse.BodyHandlers.ofString());
         assertThat(protectedRole.statusCode()).isEqualTo(409);
         assertThat(json.readValue(protectedRole.body(), Map.class)).containsEntry("code", 2005);
@@ -384,7 +386,7 @@ class AuthenticationFlowIntegrationTest {
         String suffix = UUID.randomUUID().toString();
         users.saveAndFlush(User.builder().username(suffix).email(suffix + "@example.com").fullName("Assigned user")
                 .passwordHash(encoder.encode("Password1!")).role(assignedRole).createdAt(now).updatedAt(now).build());
-        HttpResponse<String> assigned = client.send(HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/roles/" + roleId))
+        HttpResponse<String> assigned = client.send(HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/roles/" + roleId + "?expectedVersion=" + assignedRole.getVersion()))
                 .header("Authorization", "Bearer " + access).DELETE().build(), HttpResponse.BodyHandlers.ofString());
         assertThat(assigned.statusCode()).isEqualTo(409);
         assertThat(json.readValue(assigned.body(), Map.class)).containsEntry("code", 2003);

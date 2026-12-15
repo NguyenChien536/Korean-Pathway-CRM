@@ -7,6 +7,8 @@ import com.crm.korean_pathway_crm.person.repository.PersonContactRepository;
 import com.crm.korean_pathway_crm.person.service.PersonContactService;
 import com.crm.korean_pathway_crm.person.service.PhoneNormalizer;
 import org.junit.jupiter.api.Test;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 
 import java.util.List;
 import java.util.UUID;
@@ -19,7 +21,8 @@ import static org.mockito.Mockito.when;
 
 class PersonContactPhoneTest {
     private final PersonContactRepository repository = mock(PersonContactRepository.class);
-    private final PersonContactService service = new PersonContactService(repository, new PhoneNormalizer());
+    private final EntityManager entityManager = mock(EntityManager.class);
+    private final PersonContactService service = new PersonContactService(repository, new PhoneNormalizer(), entityManager);
 
     @Test
     void firstContactUsesCanonicalPhoneAndKeepsDisplayEmail() {
@@ -35,7 +38,8 @@ class PersonContactPhoneTest {
 
     @Test
     void searchAndSaveUseTheSameCanonicalPhone() {
-        Person person = Person.builder().fullName("Nguyen Van A").build();
+        Person person = Person.builder().id(UUID.randomUUID()).fullName("Nguyen Van A").build();
+        when(entityManager.find(Person.class, person.getId(), LockModeType.PESSIMISTIC_WRITE)).thenReturn(person);
         when(repository.save(any(PersonContact.class))).thenAnswer(call -> call.getArgument(0));
 
         PersonContact saved = service.createPhone(person, "0912345678");

@@ -1,6 +1,7 @@
 package com.crm.korean_pathway_crm.role.controller;
 
 import com.crm.korean_pathway_crm.permission.dto.PermissionResponse;
+import com.crm.korean_pathway_crm.permission.dto.RolePermissionsResponse;
 import com.crm.korean_pathway_crm.role.dto.RoleDto;
 import com.crm.korean_pathway_crm.role.dto.RoleRequest;
 import com.crm.korean_pathway_crm.role.service.RoleService;
@@ -77,26 +78,34 @@ class RoleControllerTest {
     @Test
     void permissionListIsWrappedAndPreservesEmptyArray() throws Exception {
         PermissionResponse permission = PermissionResponse.builder().code("LEADS.READ").build();
-        when(service.getRolePermissions(roleId)).thenReturn(List.of(permission), List.of());
+        when(service.getRolePermissions(roleId)).thenReturn(permissionResponse(List.of(permission)), permissionResponse(List.of()));
         mvc.perform(get("/api/v1/roles/{id}/permissions", roleId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(1000))
-                .andExpect(jsonPath("$.result[0].code").value("LEADS.READ"));
+                .andExpect(jsonPath("$.result.permissions[0].code").value("LEADS.READ"));
         mvc.perform(get("/api/v1/roles/{id}/permissions", roleId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(1000))
-                .andExpect(jsonPath("$.result").isEmpty())
-                .andExpect(jsonPath("$.result").isArray());
+                .andExpect(jsonPath("$.result.permissions").isEmpty())
+                .andExpect(jsonPath("$.result.permissions").isArray());
     }
 
     @Test
     void deleteReturnsOkWithSuccessEnvelope() throws Exception {
-        mvc.perform(delete("/api/v1/roles/{id}", roleId))
+        mvc.perform(delete("/api/v1/roles/{id}", roleId).param("expectedVersion", "0"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(1000))
                 .andExpect(jsonPath("$.message").value("Đã xóa vai trò thành công"))
                 .andExpect(jsonPath("$.result").doesNotExist());
-        verify(service).deleteRole(roleId);
+        verify(service).deleteRole(roleId, 0L);
+    }
+
+    private RolePermissionsResponse permissionResponse(List<PermissionResponse> permissions) {
+        RolePermissionsResponse response = new RolePermissionsResponse();
+        response.setRoleId(roleId);
+        response.setVersion(0L);
+        response.setPermissions(permissions);
+        return response;
     }
 
     private RoleDto role() {

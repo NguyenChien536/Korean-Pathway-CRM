@@ -68,14 +68,14 @@ class LeadServiceTest {
                 .role(Role.builder().code("MANAGER").build()).build();
         User counselor = User.builder().id(assigneeId).isActive(true)
                 .role(Role.builder().code("COUNSELOR").status(RoleStatus.ACTIVE).build()).build();
-        Lead lead = Lead.builder().id(leadId).personId(personId).status(LeadStatus.OPEN).build();
+        Lead lead = Lead.builder().version(0L).id(leadId).personId(personId).status(LeadStatus.OPEN).build();
         when(leadRepository.findForStageUpdate(leadId)).thenReturn(Optional.of(lead));
         when(currentActorService.requireCurrentActor()).thenReturn(manager);
         when(userRepository.findWithRoleById(assigneeId)).thenReturn(Optional.of(counselor));
         when(leadRepository.saveAndFlush(lead)).thenReturn(lead);
         when(personService.getById(personId)).thenReturn(Person.builder().id(personId).fullName("An").build());
 
-        var response = leadService.assignLead(leadId, new LeadAssignmentRequest(assigneeId));
+        var response = leadService.assignLead(leadId, new LeadAssignmentRequest(0L, assigneeId));
 
         assertThat(response.getAssignedTo()).isEqualTo(assigneeId);
         assertThat(lead.getUpdatedBy()).isSameAs(manager);
@@ -88,21 +88,21 @@ class LeadServiceTest {
         UUID assigneeId = UUID.randomUUID();
         User manager = User.builder().id(UUID.randomUUID())
                 .role(Role.builder().code("MANAGER").build()).build();
-        Lead lead = Lead.builder().status(LeadStatus.OPEN).build();
+        Lead lead = Lead.builder().version(0L).status(LeadStatus.OPEN).build();
         when(leadRepository.findForStageUpdate(leadId)).thenReturn(Optional.of(lead));
         when(currentActorService.requireCurrentActor()).thenReturn(manager);
         when(userRepository.findWithRoleById(assigneeId)).thenReturn(Optional.of(
                 User.builder().id(assigneeId).isActive(true)
                         .role(Role.builder().code("MANAGER").status(RoleStatus.ACTIVE).build()).build()));
 
-        assertThatThrownBy(() -> leadService.assignLead(leadId, new LeadAssignmentRequest(assigneeId)))
+        assertThatThrownBy(() -> leadService.assignLead(leadId, new LeadAssignmentRequest(0L, assigneeId)))
                 .isInstanceOfSatisfying(AppException.class,
                         error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.LEAD_ASSIGNEE_INELIGIBLE));
 
         when(userRepository.findWithRoleById(assigneeId)).thenReturn(Optional.of(
                 User.builder().id(assigneeId).isActive(false)
                         .role(Role.builder().code("COUNSELOR").status(RoleStatus.ACTIVE).build()).build()));
-        assertThatThrownBy(() -> leadService.assignLead(leadId, new LeadAssignmentRequest(assigneeId)))
+        assertThatThrownBy(() -> leadService.assignLead(leadId, new LeadAssignmentRequest(0L, assigneeId)))
                 .isInstanceOfSatisfying(AppException.class,
                         error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.LEAD_ASSIGNEE_INELIGIBLE));
 
@@ -116,10 +116,10 @@ class LeadServiceTest {
         User actor = User.builder().id(UUID.randomUUID())
                 .role(Role.builder().code("COUNSELOR").build()).build();
         when(leadRepository.findForStageUpdate(leadId)).thenReturn(Optional.of(
-                Lead.builder().assignedTo(UUID.randomUUID()).status(LeadStatus.OPEN).build()));
+                Lead.builder().version(0L).assignedTo(UUID.randomUUID()).status(LeadStatus.OPEN).build()));
         when(currentActorService.requireCurrentActor()).thenReturn(actor);
 
-        assertThatThrownBy(() -> leadService.assignLead(leadId, new LeadAssignmentRequest(UUID.randomUUID())))
+        assertThatThrownBy(() -> leadService.assignLead(leadId, new LeadAssignmentRequest(0L, UUID.randomUUID())))
                 .isInstanceOfSatisfying(AppException.class,
                         error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.LEAD_NOT_FOUND));
         verifyNoInteractions(userRepository);
@@ -201,7 +201,7 @@ class LeadServiceTest {
                 .createdBy(actor).build();
         PersonContact phone = PersonContact.builder().person(existing)
                 .normalizedValue("+84912345678").build();
-        Lead lostLead = Lead.builder().personId(existing.getId()).assignedTo(actor.getId())
+        Lead lostLead = Lead.builder().version(0L).personId(existing.getId()).assignedTo(actor.getId())
                 .status(LeadStatus.LOST).build();
         when(currentActorService.requireCurrentActor()).thenReturn(actor);
         when(personContactService.findByPhone("0912345678")).thenReturn(List.of(phone));
@@ -236,7 +236,7 @@ class LeadServiceTest {
         when(currentActorService.requireCurrentActor()).thenReturn(actor);
         when(personContactService.findByPhone("0912345678")).thenReturn(List.of(phone));
         when(leadRepository.findAllByPersonIdAndDeletedAtIsNullOrderByCreatedAtDesc(existing.getId()))
-                .thenReturn(List.of(Lead.builder().status(LeadStatus.LOST).build()));
+                .thenReturn(List.of(Lead.builder().version(0L).status(LeadStatus.LOST).build()));
         when(leadCatalogService.resolveInitialLeadStage())
                 .thenReturn(new LeadCatalogService.InitialLeadStage(UUID.randomUUID(), UUID.randomUUID()));
         when(personContactService.findByPersonAndType(existing.getId(), PersonContactType.EMAIL))
@@ -262,7 +262,7 @@ class LeadServiceTest {
         when(personContactService.findByPhone("0912345678"))
                 .thenReturn(List.of(PersonContact.builder().person(existing).build()));
         when(leadRepository.findAllByPersonIdAndDeletedAtIsNullOrderByCreatedAtDesc(existing.getId()))
-                .thenReturn(List.of(Lead.builder().status(LeadStatus.OPEN).build()));
+                .thenReturn(List.of(Lead.builder().version(0L).status(LeadStatus.OPEN).build()));
 
         LeadCreationRequest request = request("Nguyễn Văn An");
         request.setPersonResolution(PersonResolution.USE_EXISTING_PERSON);
@@ -282,7 +282,7 @@ class LeadServiceTest {
         when(personContactService.findByPhone("0912345678"))
                 .thenReturn(List.of(PersonContact.builder().person(existing).build()));
         when(leadRepository.findAllByPersonIdAndDeletedAtIsNullOrderByCreatedAtDesc(existing.getId()))
-                .thenReturn(List.of(Lead.builder().assignedTo(UUID.randomUUID()).build()));
+                .thenReturn(List.of(Lead.builder().version(0L).assignedTo(UUID.randomUUID()).build()));
 
         LeadCreationRequest request = request("Nguyễn Văn An");
         request.setPersonResolution(PersonResolution.USE_EXISTING_PERSON);
@@ -303,7 +303,7 @@ class LeadServiceTest {
         when(personContactService.findByPhone("0912345678"))
                 .thenReturn(List.of(PersonContact.builder().person(existing).build()));
         when(leadRepository.findAllByPersonIdAndDeletedAtIsNullOrderByCreatedAtDesc(existing.getId()))
-                .thenReturn(List.of(Lead.builder().assignedTo(UUID.randomUUID()).build()));
+                .thenReturn(List.of(Lead.builder().version(0L).assignedTo(UUID.randomUUID()).build()));
 
         LeadCreationRequest request = request("Nguyễn Văn An");
         request.setPersonResolution(PersonResolution.USE_EXISTING_PERSON);
@@ -319,8 +319,8 @@ class LeadServiceTest {
         User actor = User.builder().id(UUID.randomUUID())
                 .role(Role.builder().code("COUNSELOR").build()).build();
         Person existing = Person.builder().id(UUID.randomUUID()).fullName("Nguyễn Văn An").build();
-        Lead oldLead = Lead.builder().status(LeadStatus.LOST).assignedTo(actor.getId()).build();
-        Lead currentLead = Lead.builder().status(LeadStatus.OPEN).assignedTo(UUID.randomUUID()).build();
+        Lead oldLead = Lead.builder().version(0L).status(LeadStatus.LOST).assignedTo(actor.getId()).build();
+        Lead currentLead = Lead.builder().version(0L).status(LeadStatus.OPEN).assignedTo(UUID.randomUUID()).build();
         when(currentActorService.requireCurrentActor()).thenReturn(actor);
         when(personContactService.findByPhone("0912345678"))
                 .thenReturn(List.of(PersonContact.builder().person(existing).build()));
@@ -362,7 +362,7 @@ class LeadServiceTest {
         when(personContactService.findByPhone("0912345678"))
                 .thenReturn(List.of(PersonContact.builder().person(existing).build()));
         when(leadRepository.findAllByPersonIdAndDeletedAtIsNullOrderByCreatedAtDesc(existing.getId()))
-                .thenReturn(List.of(Lead.builder().status(LeadStatus.CONVERTED).build()));
+                .thenReturn(List.of(Lead.builder().version(0L).status(LeadStatus.CONVERTED).build()));
 
         LeadCreationRequest request = request("Nguyễn Văn An");
         request.setPersonResolution(PersonResolution.USE_EXISTING_PERSON);
@@ -395,7 +395,7 @@ class LeadServiceTest {
         UUID leadId = UUID.randomUUID();
         UUID personId = UUID.randomUUID();
         User actor = User.builder().id(actorId).role(Role.builder().code("COUNSELOR").build()).build();
-        Lead lead = Lead.builder().id(leadId).personId(personId).assignedTo(actorId).build();
+        Lead lead = Lead.builder().version(0L).id(leadId).personId(personId).assignedTo(actorId).build();
         Person person = Person.builder().id(personId).fullName("Nguyễn Văn An").build();
         when(currentActorService.requireCurrentActor()).thenReturn(actor);
         when(leadRepository.findByIdAndDeletedAtIsNull(leadId)).thenReturn(Optional.of(lead));
@@ -422,7 +422,7 @@ class LeadServiceTest {
                 .role(Role.builder().code("COUNSELOR").build()).build();
         when(currentActorService.requireCurrentActor()).thenReturn(actor);
         when(leadRepository.findByIdAndDeletedAtIsNull(leadId)).thenReturn(Optional.of(
-                Lead.builder().id(leadId).assignedTo(UUID.randomUUID()).build()));
+                Lead.builder().version(0L).id(leadId).assignedTo(UUID.randomUUID()).build()));
 
         assertThatThrownBy(() -> leadService.getLeadById(leadId))
                 .isInstanceOfSatisfying(AppException.class,
@@ -437,10 +437,11 @@ class LeadServiceTest {
         UUID sourceId = UUID.randomUUID();
         User actor = User.builder().id(UUID.randomUUID())
                 .role(Role.builder().code("COUNSELOR").build()).build();
-        Lead lead = Lead.builder().id(leadId).personId(personId).assignedTo(actor.getId())
+        Lead lead = Lead.builder().version(0L).id(leadId).personId(personId).assignedTo(actor.getId())
                 .sourceId(sourceId).campaignName("Chiến dịch cũ")
                 .estimatedBudget(new BigDecimal("50000000.00")).build();
         LeadUpdateRequest request = new LeadUpdateRequest();
+        request.setExpectedVersion(0L);
         request.setCampaignName("   ");
         when(currentActorService.requireCurrentActor()).thenReturn(actor);
         when(leadRepository.findForStageUpdate(leadId)).thenReturn(Optional.of(lead));
@@ -463,9 +464,10 @@ class LeadServiceTest {
         UUID newSourceId = UUID.randomUUID();
         User actor = User.builder().id(UUID.randomUUID())
                 .role(Role.builder().code("MANAGER").build()).build();
-        Lead lead = Lead.builder().id(leadId).personId(personId)
+        Lead lead = Lead.builder().version(0L).id(leadId).personId(personId)
                 .campaignName("Chiến dịch cũ").build();
         LeadUpdateRequest request = new LeadUpdateRequest();
+        request.setExpectedVersion(0L);
         request.setSourceId(newSourceId);
         request.setEstimatedBudget(new BigDecimal("10000000.00"));
         when(currentActorService.requireCurrentActor()).thenReturn(actor);
@@ -489,8 +491,9 @@ class LeadServiceTest {
                 .role(Role.builder().code("COUNSELOR").build()).build();
         when(currentActorService.requireCurrentActor()).thenReturn(actor);
         when(leadRepository.findForStageUpdate(leadId)).thenReturn(Optional.of(
-                Lead.builder().assignedTo(UUID.randomUUID()).build()));
+                Lead.builder().version(0L).assignedTo(UUID.randomUUID()).build()));
         LeadUpdateRequest request = new LeadUpdateRequest();
+        request.setExpectedVersion(0L);
         request.setCampaignName("Mới");
 
         assertThatThrownBy(() -> leadService.updateLead(leadId, request))
@@ -507,8 +510,9 @@ class LeadServiceTest {
                 .role(Role.builder().code("MANAGER").build()).build();
         when(currentActorService.requireCurrentActor()).thenReturn(actor);
         when(leadRepository.findForStageUpdate(leadId)).thenReturn(Optional.of(
-                Lead.builder().status(LeadStatus.CONVERTED).build()));
+                Lead.builder().version(0L).status(LeadStatus.CONVERTED).build()));
         LeadUpdateRequest request = new LeadUpdateRequest();
+        request.setExpectedVersion(0L);
         request.setCampaignName("Mới");
 
         assertThatThrownBy(() -> leadService.updateLead(leadId, request))
@@ -523,8 +527,9 @@ class LeadServiceTest {
         UUID sourceId = UUID.randomUUID();
         User actor = User.builder().id(UUID.randomUUID())
                 .role(Role.builder().code("MANAGER").build()).build();
-        Lead lead = Lead.builder().campaignName("Cũ").build();
+        Lead lead = Lead.builder().version(0L).campaignName("Cũ").build();
         LeadUpdateRequest request = new LeadUpdateRequest();
+        request.setExpectedVersion(0L);
         request.setSourceId(sourceId);
         request.setCampaignName("Mới");
         when(currentActorService.requireCurrentActor()).thenReturn(actor);
@@ -545,7 +550,7 @@ class LeadServiceTest {
         User actor = User.builder().id(UUID.randomUUID())
                 .role(Role.builder().code("MANAGER").build()).build();
         Person person = Person.builder().id(personId).fullName("Nguyễn Văn An").build();
-        Lead lead = Lead.builder().id(UUID.randomUUID()).personId(personId).build();
+        Lead lead = Lead.builder().version(0L).id(UUID.randomUUID()).personId(personId).build();
         LeadFilterRequest filter = new LeadFilterRequest();
         filter.setSize(10);
         when(currentActorService.requireCurrentActor()).thenReturn(actor);

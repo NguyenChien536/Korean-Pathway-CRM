@@ -1,5 +1,6 @@
 package com.crm.korean_pathway_crm.lead.service;
 
+import com.crm.korean_pathway_crm.common.persistence.VersionChecks;
 import com.crm.korean_pathway_crm.common.enums.CatalogStatus;
 import com.crm.korean_pathway_crm.common.security.CurrentActorService;
 import com.crm.korean_pathway_crm.exception.AppException;
@@ -56,7 +57,9 @@ public class LeadStatusService {
     @Transactional
     @PreAuthorize("hasAuthority('LEADS.UPDATE')")
     public LeadResponse markLost(UUID leadId, LeadStatusUpdateRequest request) {
-        if (leadId == null || request == null || request.getReason() == null
+        if (request == null) throw new AppException(ErrorCode.INVALID_REQUEST);
+        VersionChecks.requireValid(request.getExpectedVersion());
+        if (leadId == null || request.getReason() == null
                 || request.getReason().isBlank()
                 || request.getReason().length() > 500) {
             throw new AppException(ErrorCode.INVALID_REQUEST);
@@ -69,6 +72,7 @@ public class LeadStatusService {
                 .orElseThrow(() -> new AppException(ErrorCode.LEAD_NOT_FOUND));
 
         leadAccessPolicy.ensureAccessible(lead, actor);
+        VersionChecks.requireCurrent(lead.getVersion(), request.getExpectedVersion());
         if (lead.getStatus() != LeadStatus.OPEN) {
             throw new AppException(ErrorCode.LEAD_NOT_MODIFIABLE);
         }

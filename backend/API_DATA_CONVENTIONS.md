@@ -10,7 +10,7 @@ Tài liệu này mô tả **phần API đã được triển khai**. Các bảng
 - `password` và `confirmPassword` chỉ dùng để xác nhận/đổi mật khẩu, không trả lại trong DTO. Mật khẩu được BCrypt hash. API cập nhật của quản trị viên chỉ đổi mật khẩu khi gửi mật khẩu mới hợp lệ; API đổi mật khẩu cá nhân có luồng riêng.
 - `roleId` dùng UUID; role phải tồn tại, còn hoạt động và người thao tác phải có quyền gán. ID người thao tác, `createdBy`, `updatedBy` và các mốc audit do server lấy từ người đăng nhập, không lấy từ request.
 
-Ví dụ cập nhật `{"phone":""}` là xóa số; `{"email":"new@example.com"}` chỉ đổi email. Nếu gửi `{"username":" a "}`, dữ liệu sẽ bị từ chối sau khi chuẩn hóa vì chỉ còn một ký tự.
+Ví dụ với version đang đọc là 3, cập nhật `{"expectedVersion":3,"phone":""}` là xóa số; `{"expectedVersion":3,"email":"new@example.com"}` chỉ đổi email. Nếu gửi `{"username":" a "}`, dữ liệu sẽ bị từ chối sau khi chuẩn hóa vì chỉ còn một ký tự.
 
 ## 2. Trùng dữ liệu và giao dịch
 
@@ -48,3 +48,16 @@ Ví dụ cập nhật `{"phone":""}` là xóa số; `{"email":"new@example.com"}
 - **2NF**: thuộc tính của bảng quan hệ nhiều-nhiều phải phụ thuộc vào cả khóa của bản ghi quan hệ. `role_permissions` dùng cặp `(role_id, permission_id)` làm khóa chính, không lưu danh sách mã quyền trong một ô của `roles`.
 - **3NF**: dữ liệu mô tả một đối tượng nằm ở bảng của đối tượng đó. `users` tham chiếu `roles` bằng `role_id`; tên/mã role nằm ở `roles`. `applications` tham chiếu hồ sơ và trường học thay vì chép toàn bộ thông tin trường vào từng đơn.
 - Những quy tắc này giảm trùng lặp và tránh cập nhật lệch giữa nhiều bản ghi. Không có nghĩa phải tách mọi field ra bảng riêng: tách theo thực thể, quan hệ và vòng đời nghiệp vụ; kiểm chứng bằng constraint, query thực tế và migration.
+
+## 7. Version, khóa DB và màn hình cũ
+
+- `Lead`, `Customer`, `Person`, `User`, `Role` và `StudentProfile` có `@Version`. Hibernate tự khởi tạo/tăng số này khi ghi; mapper không nhận version từ client để gán vào entity. Client giữ nguyên version nhận từ GET trong suốt lần mở form.
+- Request sửa Lead (thông tin, người phụ trách, stage, LOST, chuyển Customer), User (`PUT /users/{id}`, `PATCH /users/me`), Role và tập quyền gửi `expectedVersion`. Tạo mới không yêu cầu version. Role dùng chung DTO tạo/sửa nên service yêu cầu version riêng khi sửa.
+- Request sửa Customer gửi `expectedVersion` của Customer **và** `expectedPersonVersion` của Person. Response có `version` và `personVersion`. Tên/phone/email nằm ở Person dùng chung; chỉ thay contact cũng làm tăng Person.version.
+- `DELETE /users/{id}?expectedVersion=...` vô hiệu hóa tài khoản; `DELETE /roles/{id}?expectedVersion=...` xóa Role theo quy tắc đã có. Không bỏ version chỉ vì thao tác xuất phát từ modal xác nhận.
+- `GET/PUT /roles/{id}/permissions` trả `result: {roleId, version, permissions}`. Thay quyền làm tăng Role.version dù không sửa tên Role. Các API đọc Customer và tập quyền Role dùng snapshot REPEATABLE_READ để version và dữ liệu con nhất quán.
+- Thiếu/null/version âm trả **400**; version cũ trả **409**, code **9006**. UI giữ bản nháp, thông báo dữ liệu đã đổi, cho tải bản mới và kiểm tra lại trước khi gửi cùng version mới. Không tự thay expectedVersion rồi gửi lại payload cũ vì như vậy vẫn có thể ghi đè ý định của người khác.
+- Khóa ghi Lead được dùng chung cho sửa thông tin, giao việc, đổi stage, LOST, chuyển Customer và ghi Activity. Ghi Activity chờ mutation khác kết thúc rồi kiểm tra lại scope/trạng thái; không tăng Lead.version chỉ vì thêm một dòng nhật ký. Khóa Customer/Person bảo vệ thao tác nhiều bảng; khóa Role phối hợp sửa/xóa/thay quyền/gán Role cho User. Khóa SYSTEM_ADMIN bảo vệ quy tắc admin hoạt động cuối cùng.
+- Khóa DB chỉ tồn tại trong transaction, không giữ khóa suốt thời gian người dùng mở form. `expectedVersion` phát hiện form cũ; `@Version` bảo vệ câu UPDATE/DELETE khi các transaction chạy đồng thời. Lỗi sau flush vẫn rollback cùng transaction.
+- Đổi mật khẩu cá nhân dùng kiểm tra mật khẩu hiện tại và User.@Version để bảo vệ ghi đồng thời, không thêm version vào request đổi mật khẩu. Lịch sử và Activity hiện chỉ thêm mới; catalog chưa có API sửa tùy ý nên không gắn version cho mọi bảng.
+- Gửi lại ngay cùng stage, cùng người phụ trách, cùng chuyển đổi Lead hoặc cùng yêu cầu vô hiệu hóa có thể được chấp nhận khi đã đạt đúng kết quả và version khớp hoặc liền trước. Không ghi thêm lịch sử cho no-op. Đây là retry theo trạng thái cụ thể, không phải kho Idempotency-Key tổng quát. Form quá cũ hoặc đã qua vòng thay đổi khác vẫn nhận 409.

@@ -165,6 +165,7 @@ class LeadConversionPostgresIntegrationTest {
 
     private LeadConversionRequest request(String number) {
         LeadConversionRequest request = new LeadConversionRequest();
+        request.setExpectedVersion(0L);
         request.setContractNumber(number);
         request.setContractSignedAt(signedAt);
         request.setNotes("Hợp đồng giấy đã ký");

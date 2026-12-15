@@ -16,6 +16,7 @@ import java.util.UUID;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class LeadResponse {
     UUID id;
+    Long version;
     UUID personId;
     String fullName;
     String phone;
