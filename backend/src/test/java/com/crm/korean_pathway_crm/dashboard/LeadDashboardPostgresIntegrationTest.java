@@ -87,8 +87,8 @@ class LeadDashboardPostgresIntegrationTest {
     void countsOnlyVisibleLeadsWithinInclusiveUtcDatesAndUsesCurrentStatus() throws Exception {
         lead("2035-04-01 00:00:00", "NEW", "OPEN", false, false);
         lead("2035-04-02 23:59:59.999999", "CONTACTED", "OPEN", false, false);
-        lead("2035-04-02 12:00:00", "WON", "CONVERTED", false, false);
-        lead("2035-03-31 23:59:59.999999", "NEW", "OPEN", false, false);
+        lead("2035-04-02 23:30:00", "WON", "CONVERTED", false, false);
+        lead("2035-03-31 23:59:59.999999", "WON", "CONVERTED", false, false);
         lead("2035-04-03 00:00:00", "NEW", "OPEN", false, false);
         lead("2035-04-02 12:00:00", "NEW", "OPEN", true, false);
         lead("2035-04-02 12:00:00", "NEW", "OPEN", false, true);
@@ -98,13 +98,16 @@ class LeadDashboardPostgresIntegrationTest {
         var result = json.readTree(response.body()).path("result");
         assertThat(result.path("totalLeads").asLong()).isEqualTo(3L);
         assertThat(result.path("openLeads").asLong()).isEqualTo(2L);
+        assertThat(result.path("convertedLeads").asLong(-1)).isEqualTo(1L);
         var stages = result.path("stages");
         assertThat(stages.size()).isEqualTo(3);
         assertThat(stages.get(0).path("stageCode").asText()).isEqualTo("NEW");
+        assertThat(stages.get(0).path("convertedLeads").asLong(-1)).isZero();
         assertThat(stages.get(1).path("stageCode").asText()).isEqualTo("CONTACTED");
         assertThat(stages.get(2).path("stageCode").asText()).isEqualTo("WON");
         assertThat(stages.get(2).path("totalLeads").asLong()).isEqualTo(1L);
         assertThat(stages.get(2).path("openLeads").asLong()).isZero();
+        assertThat(stages.get(2).path("convertedLeads").asLong(-1)).isEqualTo(1L);
     }
 
     @Test
@@ -114,6 +117,7 @@ class LeadDashboardPostgresIntegrationTest {
         var result = json.readTree(response.body()).path("result");
         assertThat(result.path("totalLeads").asLong(-1)).isZero();
         assertThat(result.path("openLeads").asLong(-1)).isZero();
+        assertThat(result.path("convertedLeads").asLong(-1)).isZero();
         assertThat(result.path("stages").isArray()).isTrue();
         assertThat(result.path("stages").size()).isZero();
     }
@@ -164,7 +168,7 @@ class LeadDashboardPostgresIntegrationTest {
     @EnabledIfEnvironmentVariable(named = "REDIS_TEST_HOST", matches = ".+")
     void cacheHitSkipsAggregateAndDifferentDatesHaveSeparateKeys() throws Exception {
         cacheProperties.setEnabled(true);
-        lead("2035-07-01 12:00:00", "NEW", "OPEN", false, false);
+        lead("2035-07-01 12:00:00", "WON", "CONVERTED", false, false);
         var from = LocalDate.of(2035, 7, 1);
         var toExclusive = from.plusDays(1).atStartOfDay();
         String token = login("MANAGER");
@@ -172,9 +176,11 @@ class LeadDashboardPostgresIntegrationTest {
         var first = result(dashboard("?from=2035-07-01&to=2035-07-01", token));
         var cached = result(dashboard("?from=2035-07-01&to=2035-07-01", token));
         assertThat(first.path("totalLeads").asInt()).isEqualTo(1);
+        assertThat(first.path("convertedLeads").asInt(-1)).isEqualTo(1);
         assertThat(cached).isEqualTo(first);
         verify(metrics, times(1)).countByStage(from.atStartOfDay(), toExclusive);
-        String key = CACHE_PREFIX + ":" + redis.opsForValue().get(CACHE_PREFIX + ":generation") + ":" + from + ":" + from;
+        String key = CACHE_PREFIX + ":result-v2:" + redis.opsForValue().get(CACHE_PREFIX + ":generation")
+                + ":" + from + ":" + from;
         assertThat(redis.getExpire(key)).isBetween(1L, cacheProperties.getTtlSeconds());
         var empty = result(dashboard("?from=2035-07-02&to=2035-07-02", token));
         assertThat(empty.path("totalLeads").asLong(-1)).isZero();

@@ -9,7 +9,7 @@ Authorization: Bearer <accessToken>
 
 - Both dates use `yyyy-MM-dd` and include the full UTC day. Select up to 366 dates.
 - The date range filters **when each Lead was created**. Counts use its **current** status and stage. Leads and people that were soft deleted are excluded.
-- `result` contains `from`, `to`, `totalLeads`, `openLeads`, and `stages`. Each stage row carries its pipeline ID/name, stage ID/code/name and total/open counts. Stages with no matching Leads are omitted. An empty range returns zero counts and an empty array.
+- `result` contains `from`, `to`, `totalLeads`, `openLeads`, `convertedLeads`, and `stages`. Each stage row includes its pipeline and stage details, along with total, open, and converted counts. `convertedLeads` counts Leads created in the selected range whose current status is `CONVERTED`, regardless of when they converted. Stages with no matching Leads are omitted. An empty range returns zero counts and an empty array.
 - PostgreSQL groups the Leads in one statement. The service sums the groups for both headline counts. JWT and account checks run as part of the normal request.
 
 ## Paginated Lead list from the dashboard
@@ -21,7 +21,7 @@ GET /crm-korean/api/v1/leads?createdFrom=2036-01-01&createdTo=2036-01-25&page=0&
 Authorization: Bearer <accessToken>
 ```
 
-- For the open count, append `status=OPEN`. For a stage, append its `pipelineId` and `stageId` from the dashboard response.
+- For the open count, append `status=OPEN`. For the converted count, append `status=CONVERTED`. For a stage, append its `pipelineId` and `stageId` from the dashboard response.
 - `createdFrom` and `createdTo` are optional as a pair and share the dashboard's UTC date boundaries. The Lead list still applies `LEADS.READ` and record scope before pagination. It returns the usual `PageResponse`, including `content`, `totalElements` and `totalPages`.
 - The aggregate endpoint returns all matching stage groups. The Lead list reads current data from PostgreSQL. Its total may briefly differ from the chart if Redis could not receive an invalidation.
 
@@ -32,6 +32,23 @@ Set `LEAD_DASHBOARD_CACHE_ENABLED=true` in the backend process to use Redis for 
 Authorization runs before the cache lookup. Both permitted roles see the same aggregate in this single-organization CRM. Cache keys contain both dates and a version identifier. A miss reads PostgreSQL and caches the aggregate. Create, stage change, lost and conversion publish a change event. The listener advances the version after commit, which prevents an earlier request from repopulating the current key with an older result. Old keys expire through TTL.
 
 Redis connection or serialization failures fall back to PostgreSQL. Invalidation failures may leave the cached value visible until its TTL expires. The cache contains aggregate values and is independent of the JTI cache. For a comparable warm-cache benchmark, keep the same database and workload, enable this cache, restart the backend, and run the same script.
+
+### Dashboard cache metrics
+
+In the `dev` profile, a System Admin can read the `crm.dashboard.cache.lookup` counter using an access token.
+
+```http
+GET /crm-korean/actuator/metrics/crm.dashboard.cache.lookup?tag=outcome:hit
+Authorization: Bearer <accessToken>
+```
+
+| Outcome | What it counts |
+| --- | --- |
+| `hit` | The Dashboard served a valid aggregate from Redis. |
+| `miss` | The aggregate key was absent and the Dashboard queried PostgreSQL. |
+| `fallback` | The Dashboard used PostgreSQL after a Redis read failure, an unusable value, or an unavailable cache generation. |
+
+The counter records one lookup outcome each time the enabled cache handles a Dashboard request. Outcomes appear after their first occurrence. Compare counter differences over the same interval to calculate the hit share as `hit / (hit + miss + fallback)`. Counters are per application instance and reset on restart.
 
 ## Uncached local benchmark
 

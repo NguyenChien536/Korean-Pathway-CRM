@@ -3,6 +3,7 @@ package com.crm.korean_pathway_crm.dashboard.service;
 import com.crm.korean_pathway_crm.dashboard.config.LeadDashboardCacheProperties;
 import com.crm.korean_pathway_crm.dashboard.dto.LeadDashboardResponse;
 import com.crm.korean_pathway_crm.lead.event.LeadDashboardChanged;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
@@ -24,22 +25,28 @@ public class LeadDashboardCache {
     private final StringRedisTemplate redis;
     private final JsonMapper json;
     private final LeadDashboardCacheProperties properties;
+    private final MeterRegistry metrics;
 
     public LeadDashboardResponse getOrLoad(LocalDate from, LocalDate to, Supplier<LeadDashboardResponse> load) {
         if (!properties.isEnabled()) {
             return load.get();
         }
         String key = null;
+        String outcome = "fallback";
         try {
             String generation = getGeneration();
             if (generation != null) {
-                key = properties.getKeyPrefix() + ":" + generation + ":" + from + ":" + to;
+                // Bỏ qua JSON cache cũ chưa có convertedLeads.
+                key = properties.getKeyPrefix() + ":result-v2:" + generation + ":" + from + ":" + to;
                 String cached = redis.opsForValue().get(key);
                 if (cached != null) {
                     LeadDashboardResponse result = json.readValue(cached, LeadDashboardResponse.class);
                     if (result != null) {
+                        recordLookup("hit");
                         return result;
                     }
+                } else {
+                    outcome = "miss";
                 }
             }
         } catch (DataAccessException exception) {
@@ -49,6 +56,7 @@ public class LeadDashboardCache {
             log.debug("Lead dashboard cache entry could not be decoded: {}", exception.getClass().getSimpleName());
         }
 
+        recordLookup(outcome);
         LeadDashboardResponse result = load.get();
         if (key != null) {
             try {
@@ -58,6 +66,10 @@ public class LeadDashboardCache {
             }
         }
         return result;
+    }
+
+    private void recordLookup(String outcome) {
+        metrics.counter("crm.dashboard.cache.lookup", "outcome", outcome).increment();
     }
 
     @TransactionalEventListener

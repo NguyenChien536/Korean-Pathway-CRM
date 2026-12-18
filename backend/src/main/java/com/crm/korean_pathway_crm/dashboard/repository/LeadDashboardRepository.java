@@ -20,7 +20,8 @@ public class LeadDashboardRepository {
                 SELECT p.id AS pipeline_id, p.name AS pipeline_name,
                        s.id AS stage_id, s.code AS stage_code, s.name AS stage_name,
                        COUNT(*) AS total_leads,
-                       COUNT(*) FILTER (WHERE l.status = 'OPEN') AS open_leads
+                       COUNT(*) FILTER (WHERE l.status = 'OPEN') AS open_leads,
+                       COUNT(*) FILTER (WHERE l.status = 'CONVERTED') AS converted_leads
                 FROM leads l
                 JOIN persons person ON person.id = l.person_id AND person.deleted_at IS NULL
                 JOIN pipeline_stages s ON s.id = l.stage_id AND s.pipeline_id = l.pipeline_id
@@ -31,6 +32,7 @@ public class LeadDashboardRepository {
                 """, (rs, rowNum) -> new StageCount(
                         rs.getObject("pipeline_id", UUID.class), rs.getString("pipeline_name"),
                         rs.getObject("stage_id", UUID.class), rs.getString("stage_code"), rs.getString("stage_name"),
-                        rs.getLong("total_leads"), rs.getLong("open_leads")), from, toExclusive);
+                        rs.getLong("total_leads"), rs.getLong("open_leads"), rs.getLong("converted_leads")),
+                from, toExclusive);
     }
 }

@@ -26,9 +26,10 @@ public class LeadDashboardService {
 
     private LeadDashboardResponse loadMetrics(LocalDate from, LocalDate to, LeadCreationDateRange range) {
         var stages = repository.countByStage(range.fromInclusive(), range.toExclusive());
-        // Hai chỉ số tổng lấy từ cùng tập nhóm nên luôn khớp biểu đồ, kể cả lúc Lead đang được cập nhật.
+        // Thẻ tổng và biểu đồ dùng chung kết quả truy vấn, kể cả lúc Lead đang được cập nhật.
         long total = stages.stream().mapToLong(StageCount::totalLeads).sum();
         long open = stages.stream().mapToLong(StageCount::openLeads).sum();
-        return new LeadDashboardResponse(from, to, total, open, stages);
+        long converted = stages.stream().mapToLong(StageCount::convertedLeads).sum();
+        return new LeadDashboardResponse(from, to, total, open, converted, stages);
     }
 }
