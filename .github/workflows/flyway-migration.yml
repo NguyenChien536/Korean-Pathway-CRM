@@ -165,3 +165,89 @@ jobs:
             --instance-id "$INSTANCE_ID" \
             --query "StandardOutputContent" \
             --output text
+  deploy-ec2:
+    name: Deploy CRM to EC2
+    needs: publish-image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+
+    # Một lần deploy đang chạy cần có thời gian kiểm tra health và rollback.
+    concurrency:
+      group: crm-ec2-develop
+      cancel-in-progress: false
+
+    steps:
+      - name: Read deployment script from the published commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Deploy backend through Systems Manager
+        shell: bash
+        env:
+          INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$INSTANCE_ID" =~ ^i-[0-9a-f]{17}$ ]]; then
+            echo "::error::Check EC2_INSTANCE_ID for spaces or an invalid ID."
+            exit 1
+          fi
+
+          # Bỏ qua bản build cũ nếu develop đã có commit mới hơn.
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/commits/develop" --jq .sha)
+          if [[ "$latest" != "$GITHUB_SHA" ]]; then
+            echo "Skipped deployment because develop has moved to $latest." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # jq đóng gói script thành JSON. SSM chạy script trên EC2 bằng Bash.
+          parameters=$(jq -n --arg start "bash -s -- $GITHUB_SHA <<'CRM_SCRIPT'" \
+            --rawfile script deploy/deploy-ec2.sh \
+            '{commands: [($start + "\n" + $script + "\nCRM_SCRIPT")], executionTimeout: ["780"]}')
+
+          command_id=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --timeout-seconds 90 \
+            --parameters "$parameters" \
+            --query Command.CommandId --output text)
+          echo "SSM command $command_id for $GITHUB_SHA"
+
+          # SSM có thể mất vài giây để hiển thị lệnh vừa nhận.
+          for attempt in {1..180}; do
+            if ! status=$(aws ssm get-command-invocation \
+                --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+                --query Status --output text 2>ssm-error.log); then
+              if grep -q InvocationDoesNotExist ssm-error.log && (( attempt <= 6 )); then
+                sleep 5
+                continue
+              fi
+              cat ssm-error.log >&2
+              exit 1
+            fi
+            case "$status" in
+              Success)
+                echo "Healthy backend: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+                ;;
+              Pending|InProgress|Delayed) sleep 5 ;;
+              *)
+                echo "::error::SSM status $status. See Run Command history for $command_id."
+                exit 1
+                ;;
+            esac
+          done
+          echo "::error::Timed out waiting for SSM command $command_id."
+          exit 1
