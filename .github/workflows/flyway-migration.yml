@@ -117,3 +117,51 @@ jobs:
           digest="$(docker image inspect --format '{{ index .RepoDigests 0 }}' "$image")"
           test -n "$digest"
           printf 'Image: `%s`\n\nDigest: `%s`\n' "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
+  verify-aws:
+    name: Verify AWS connection
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    # Chỉ kiểm tra AWS khi chạy thủ công trên nhánh develop
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop'
+
+    permissions:
+      id-token: write
+
+    steps:
+      # Xác thực với AWS thông qua OIDC
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      # Kiểm tra GitHub Actions đã nhận được IAM role chưa
+      - name: Verify AWS identity
+        run: aws sts get-caller-identity --query Arn --output text
+
+      # Gửi lệnh đến EC2 và lấy kết quả
+      - name: Verify EC2 connection
+        env:
+          INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+        run: |
+          set -euo pipefail
+
+          command_id=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --parameters '{"commands":["hostname"]}' \
+            --query "Command.CommandId" \
+            --output text)
+
+          echo "Waiting for EC2 to execute the command..."
+
+          aws ssm wait command-executed \
+            --command-id "$command_id" \
+            --instance-id "$INSTANCE_ID"
+
+          aws ssm get-command-invocation \
+            --command-id "$command_id" \
+            --instance-id "$INSTANCE_ID" \
+            --query "StandardOutputContent" \
+            --output text
