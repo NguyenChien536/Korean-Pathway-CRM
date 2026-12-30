@@ -1,5 +1,6 @@
 package com.crm.korean_pathway_crm.lead.service;
 
+import com.crm.korean_pathway_crm.common.persistence.VersionChecks;
 import com.crm.korean_pathway_crm.common.dto.PageResponse;
 import com.crm.korean_pathway_crm.common.security.CurrentActorService;
 import com.crm.korean_pathway_crm.exception.AppException;
@@ -14,6 +15,7 @@ import com.crm.korean_pathway_crm.lead.security.LeadAccessPolicy;
 import com.crm.korean_pathway_crm.lead.enums.LeadStatus;
 import com.crm.korean_pathway_crm.lead.enums.PersonResolution;
 import com.crm.korean_pathway_crm.lead.mapper.LeadMapper;
+import com.crm.korean_pathway_crm.lead.event.LeadDashboardChanged;
 import com.crm.korean_pathway_crm.lead.repository.LeadRepository;
 import com.crm.korean_pathway_crm.lead.specification.LeadSpecification;
 import com.crm.korean_pathway_crm.person.dto.request.PersonCreationRequest;
@@ -31,6 +33,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -63,6 +66,7 @@ public class LeadService {
     private final CurrentActorService currentActorService;
     private final LeadMapper leadMapper;
     private final UserRepository userRepository;
+    private final ApplicationEventPublisher events;
 
     @Transactional
     @PreAuthorize("hasAuthority('LEADS.CREATE')")
@@ -76,10 +80,11 @@ public class LeadService {
             throw new AppException(ErrorCode.PERSON_CONFIRMATION_INVALID);
         }
         User actor = currentActorService.requireCurrentActor();
-        String fullName = normalizeRequiredName(request.getFullName());
-        String nameForMatch = normalizeNameForMatch(fullName);
+        String fullName = LeadNames.normalizeRequiredName(request.getFullName());
+        String nameForMatch = LeadNames.normalizeNameForMatch(fullName);
 
         // Tìm các Person có cùng số. Person đã xóa mềm không tham gia so khớp.
+        personContactService.lockPhoneForLeadIntake(request.getPhone());
         List<PersonContact> contactsWithSamePhone = personContactService.findByPhone(request.getPhone());
         Map<UUID, PersonContact> contactsByPersonId = new LinkedHashMap<>();
         Map<UUID, PersonContact> matchingContacts = new LinkedHashMap<>();
@@ -89,7 +94,7 @@ public class LeadService {
                 continue;
             }
             contactsByPersonId.putIfAbsent(existing.getId(), contact);
-            if (normalizeNameForMatch(existing.getFullName()).equals(nameForMatch)) {
+            if (LeadNames.normalizeNameForMatch(existing.getFullName()).equals(nameForMatch)) {
                 matchingContacts.putIfAbsent(existing.getId(), contact);
             }
         }
@@ -134,6 +139,7 @@ public class LeadService {
         Lead lead = leadMapper.toLead(request, person, initialStage, sourceId, actor);
         lead.setCampaignName(normalizeCampaignName(request.getCampaignName()));
         lead = leadRepository.save(lead);
+        events.publishEvent(new LeadDashboardChanged());
 
         return leadMapper.toLeadResponse(
                 lead,
@@ -228,7 +234,9 @@ public class LeadService {
     @Transactional
     @PreAuthorize("hasAuthority('LEADS.UPDATE')")
     public LeadResponse updateLead(UUID leadId, LeadUpdateRequest request) {
-        if (request == null || (request.getSourceId() == null
+        if (request == null) throw new AppException(ErrorCode.INVALID_REQUEST);
+        VersionChecks.requireValid(request.getExpectedVersion());
+        if (leadId == null || (request.getSourceId() == null
                 && request.getCampaignName() == null && request.getEstimatedBudget() == null)) {
             throw new AppException(ErrorCode.INVALID_REQUEST);
         }
@@ -238,6 +246,7 @@ public class LeadService {
         // Admin/Manager sửa mọi Lead; counselor hoặc role khác chỉ sửa Lead được giao.
         User actor = currentActorService.requireCurrentActor();
         leadAccessPolicy.ensureAccessible(lead, actor);
+        VersionChecks.requireCurrent(lead.getVersion(), request.getExpectedVersion());
         if (lead.getStatus() != LeadStatus.OPEN) {
             throw new AppException(ErrorCode.LEAD_NOT_MODIFIABLE);
         }
@@ -267,7 +276,9 @@ public class LeadService {
     @Transactional
     @PreAuthorize("hasAuthority('LEADS.ASSIGN')")
     public LeadResponse assignLead(UUID leadId, LeadAssignmentRequest request) {
-        if (leadId == null || request == null || request.getAssigneeId() == null) {
+        if (request == null) throw new AppException(ErrorCode.INVALID_REQUEST);
+        VersionChecks.requireValid(request.getExpectedVersion());
+        if (leadId == null || request.getAssigneeId() == null) {
             throw new AppException(ErrorCode.INVALID_REQUEST);
         }
         Lead lead = leadRepository.findForStageUpdate(leadId)
@@ -288,10 +299,16 @@ public class LeadService {
                 || !SystemRoleCode.COUNSELOR.name().equals(assignee.getRole().getCode())) {
             throw new AppException(ErrorCode.LEAD_ASSIGNEE_INELIGIBLE);
         }
-        lead.setAssignedTo(assignee.getId());
-
-        lead.setUpdatedBy(actor);
-        Lead savedLead = leadRepository.saveAndFlush(lead);
+        Lead savedLead;
+        if (assignee.getId().equals(lead.getAssignedTo())) {
+            VersionChecks.requireCurrentOrImmediateRetry(lead.getVersion(), request.getExpectedVersion());
+            savedLead = lead;
+        } else {
+            VersionChecks.requireCurrent(lead.getVersion(), request.getExpectedVersion());
+            lead.setAssignedTo(assignee.getId());
+            lead.setUpdatedBy(actor);
+            savedLead = leadRepository.saveAndFlush(lead);
+        }
 
         Person person = personService.getById(savedLead.getPersonId());
         String phone = personContactService.findFirstValue(person.getId(), PersonContactType.PHONE);
@@ -341,18 +358,4 @@ public class LeadService {
     }
 
 
-    private String normalizeRequiredName(String value) {
-        if (value == null) {
-            throw new AppException(ErrorCode.INVALID_REQUEST);
-        }
-        String normalized = value.replaceAll("(?U)\\s+", " ").strip();
-        if (normalized.length() < 2 || normalized.length() > 200) {
-            throw new AppException(ErrorCode.INVALID_REQUEST);
-        }
-        return normalized;
-    }
-
-    private String normalizeNameForMatch(String fullName) {
-        return normalizeRequiredName(fullName).toLowerCase(Locale.ROOT);
-    }
 }

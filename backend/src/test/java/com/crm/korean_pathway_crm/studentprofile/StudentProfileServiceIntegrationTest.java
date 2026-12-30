@@ -229,7 +229,9 @@ class StudentProfileServiceIntegrationTest {
                 "select reason from stage_history where student_profile_id = ? and from_stage_id = ?",
                 String.class, profile.getId(), initialStageId)).isEqualTo("Đã nhận đủ giấy tờ");
         assertError(ErrorCode.CONCURRENT_MODIFICATION, () -> stageService.updateStage(profile.getId(), change));
-        assertThat(stageService.updateStage(profile.getId(), stageRequest(next, next)).getStageId()).isEqualTo(next);
+        var noOp = stageRequest(next, next);
+        noOp.setExpectedVersion(response.getVersion());
+        assertThat(stageService.updateStage(profile.getId(), noOp).getStageId()).isEqualTo(next);
         assertThat(count("stage_history", profile.getId())).isEqualTo(2);
     }
 
@@ -305,8 +307,9 @@ class StudentProfileServiceIntegrationTest {
                 "select reason from student_profile_status_history where student_profile_id = ? and from_status = 'OPEN'",
                 String.class, profile.getId())).isEqualTo("Chờ bổ sung tài chính");
 
-        var resumed = statusService.updateStatus(profile.getId(),
-                statusRequest(StudentProfileStatus.ON_HOLD, StudentProfileStatus.OPEN, "   "));
+        var resume = statusRequest(StudentProfileStatus.ON_HOLD, StudentProfileStatus.OPEN, "   ");
+        resume.setExpectedVersion(paused.getVersion());
+        var resumed = statusService.updateStatus(profile.getId(), resume);
         assertThat(resumed.getStatus()).isEqualTo(StudentProfileStatus.OPEN);
         assertThat(resumed.getStageId()).isEqualTo(profile.getStageId());
         assertThat(resumed.getOpenedAt()).isEqualTo(profile.getOpenedAt());
@@ -333,6 +336,7 @@ class StudentProfileServiceIntegrationTest {
         assertThat(count("student_profile_status_history", profile.getId())).isEqualTo(2);
 
         var resume = statusRequest(StudentProfileStatus.ON_HOLD, StudentProfileStatus.OPEN, null);
+        resume.setExpectedVersion(profiles.findById(profile.getId()).orElseThrow().getVersion());
         statusService.updateStatus(profile.getId(), resume);
         statusService.updateStatus(profile.getId(), resume);
         assertThat(count("student_profile_status_history", profile.getId())).isEqualTo(3);
@@ -378,8 +382,9 @@ class StudentProfileServiceIntegrationTest {
         login(createUser("COUNSELOR"), "PROFILES.UPDATE");
         assertError(ErrorCode.PROFILE_NOT_FOUND, () -> statusService.updateStatus(profile.getId(), hold));
         login(createUser("SYSTEM_ADMIN"), "PROFILES.UPDATE");
-        assertThat(statusService.updateStatus(profile.getId(),
-                statusRequest(StudentProfileStatus.ON_HOLD, StudentProfileStatus.OPEN, null)).getStatus())
+        var resume = statusRequest(StudentProfileStatus.ON_HOLD, StudentProfileStatus.OPEN, null);
+        resume.setExpectedVersion(profiles.findById(profile.getId()).orElseThrow().getVersion());
+        assertThat(statusService.updateStatus(profile.getId(), resume).getStatus())
                 .isEqualTo(StudentProfileStatus.OPEN);
         var deleted = profiles.findById(profile.getId()).orElseThrow();
         deleted.setDeletedAt(LocalDateTime.now(ZoneOffset.UTC));
@@ -422,6 +427,8 @@ class StudentProfileServiceIntegrationTest {
         login(counselor, "PROFILES.UPDATE");
 
         var cancelRequest = new StudentProfileStatusCancelRequest();
+
+        cancelRequest.setExpectedVersion(0L);
         cancelRequest.setExpectedStatus(StudentProfileStatus.OPEN);
         cancelRequest.setExpectedStageId(profile.getStageId());
         cancelRequest.setReason("  Gia đình chưa đủ tài chính  ");
@@ -504,6 +511,7 @@ class StudentProfileServiceIntegrationTest {
         statusService.updateStatus(profile.getId(),
                 statusRequest(StudentProfileStatus.OPEN, StudentProfileStatus.ON_HOLD, "Chờ giấy tờ"));
         var cancel = cancelRequest(UUID.fromString(initialStageId.toString()));
+        cancel.setExpectedVersion(profiles.findById(profile.getId()).orElseThrow().getVersion());
         cancel.setExpectedStatus(StudentProfileStatus.ON_HOLD);
 
         // UUID được deserialize từ HTTP là object khác nhưng có cùng giá trị.
@@ -631,6 +639,7 @@ class StudentProfileServiceIntegrationTest {
 
     private StudentProfileStatusCancelRequest cancelRequest(UUID expectedStageId) {
         var request = new StudentProfileStatusCancelRequest();
+        request.setExpectedVersion(0L);
         request.setExpectedStatus(StudentProfileStatus.OPEN);
         request.setExpectedStageId(expectedStageId);
         request.setReason("  Gia đình chưa đủ tài chính  ");
@@ -640,6 +649,7 @@ class StudentProfileServiceIntegrationTest {
     private StudentProfileStatusUpdateRequest statusRequest(
             StudentProfileStatus expected, StudentProfileStatus target, String reason) {
         var request = new StudentProfileStatusUpdateRequest();
+        request.setExpectedVersion(0L);
         request.setExpectedStatus(expected);
         request.setTargetStatus(target);
         request.setReason(reason);
@@ -659,6 +669,7 @@ class StudentProfileServiceIntegrationTest {
     private StudentProfileStageUpdateRequest stageRequest(
             UUID expected, UUID target) {
         var request = new StudentProfileStageUpdateRequest();
+        request.setExpectedVersion(0L);
         request.setExpectedStageId(expected);
         request.setTargetStageId(target);
         return request;

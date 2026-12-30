@@ -1,6 +1,7 @@
 package com.crm.korean_pathway_crm.lead.specification;
 
 import com.crm.korean_pathway_crm.lead.dto.request.LeadFilterRequest;
+import com.crm.korean_pathway_crm.lead.dto.request.LeadCreationDateRange;
 import com.crm.korean_pathway_crm.lead.entity.Lead;
 import com.crm.korean_pathway_crm.person.entity.Person;
 import com.crm.korean_pathway_crm.person.entity.PersonContact;
@@ -20,6 +21,8 @@ public final class LeadSpecification {
     }
 
     public static Specification<Lead> of(LeadFilterRequest filter, UUID actorId, boolean canReadAll) {
+        var range = filter.getCreatedFrom() == null && filter.getCreatedTo() == null
+                ? null : LeadCreationDateRange.of(filter.getCreatedFrom(), filter.getCreatedTo());
         return (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(cb.isNull(root.get("deletedAt")));
@@ -38,6 +41,10 @@ public final class LeadSpecification {
             }
             if (filter.getStatus() != null) {
                 predicates.add(cb.equal(root.get("status"), filter.getStatus()));
+            }
+            if (range != null) {
+                predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), range.fromInclusive()));
+                predicates.add(cb.lessThan(root.get("createdAt"), range.toExclusive()));
             }
             if (filter.getPipelineId() != null) {
                 predicates.add(cb.equal(root.get("pipelineId"), filter.getPipelineId()));

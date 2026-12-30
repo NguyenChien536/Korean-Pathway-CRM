@@ -1,5 +1,7 @@
 package com.crm.korean_pathway_crm.lead.dto.request;
 
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Size;
@@ -15,6 +17,11 @@ import java.util.UUID;
 @Setter
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class LeadUpdateRequest {
+    // Phiên bản nhận từ màn hình đọc dữ liệu, không tự tăng ở client.
+    @NotNull
+    @PositiveOrZero
+    private Long expectedVersion;
+
     UUID sourceId;
     @Size(max = 150)
     String campaignName;

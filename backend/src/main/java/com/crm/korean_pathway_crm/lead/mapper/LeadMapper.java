@@ -13,6 +13,7 @@ import java.util.UUID;
 
 @Mapper(componentModel = "spring")
 public interface LeadMapper {
+    @Mapping(target = "version", ignore = true)
     @Mapping(target = "id",ignore = true)
     @Mapping(target = "personId", source = "person.id")        //Phải tạo Person trước mới có ID.
     @Mapping(target = "sourceId", source = "sourceId")
@@ -40,6 +41,7 @@ public interface LeadMapper {
             );
 
     // 1. Hàm chính: Đầy đủ các nguồn dữ liệu (dùng cho createLead)
+    @Mapping(target = "version", source = "lead.version")
     @Mapping( target = "id", source = "lead.id")
     @Mapping(target = "fullName", source = "person.fullName")
     @Mapping(target = "phone", source = "phone")
@@ -81,5 +83,6 @@ public interface LeadMapper {
     @Mapping(target = "createdAt", ignore = true)
     @Mapping(target = "updatedBy", ignore = true)
     @Mapping(target = "updatedAt", ignore = true)
+    @Mapping(target = "version", ignore = true)
     void updateLead (@MappingTarget Lead lead, LeadUpdateRequest request);
 }

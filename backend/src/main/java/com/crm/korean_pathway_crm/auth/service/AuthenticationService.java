@@ -5,9 +5,7 @@ import com.crm.korean_pathway_crm.auth.dto.AuthenticationResponse;
 import com.crm.korean_pathway_crm.auth.config.JwtProperties;
 import com.crm.korean_pathway_crm.auth.dto.IntrospectRequest;
 import com.crm.korean_pathway_crm.auth.dto.IntrospectResponse;
-import com.crm.korean_pathway_crm.auth.entity.InvalidatedToken;
 import com.crm.korean_pathway_crm.auth.entity.RefreshToken;
-import com.crm.korean_pathway_crm.auth.repository.InvalidatedTokenRepository;
 import com.crm.korean_pathway_crm.exception.AppException;
 import com.crm.korean_pathway_crm.exception.ErrorCode;
 import com.crm.korean_pathway_crm.role.enums.RoleStatus;
@@ -50,7 +48,7 @@ public class AuthenticationService {
     UserRepository userRepository;
     PasswordEncoder passwordEncoder;
     RefreshTokenService refreshTokenService;
-    InvalidatedTokenRepository invalidatedTokenRepository;
+    AccessTokenRevocationService accessTokenRevocationService;
     JwtDecoder jwtDecoder;
 
     public IntrospectResponse introspect(IntrospectRequest request) {
@@ -188,13 +186,7 @@ public class AuthenticationService {
                 if (jti == null || jti.isBlank() || expiryTime == null) {
                     throw new AppException(ErrorCode.AUTHENTICATION_FAILED);
                 }
-                if (expiryTime.toInstant().isAfter(Instant.now())) {
-                    InvalidatedToken invalidatedToken = InvalidatedToken.builder()
-                            .id(jti)
-                            .expiryTime(LocalDateTime.ofInstant(expiryTime.toInstant(), ZoneOffset.UTC))
-                            .build();
-                    invalidatedTokenRepository.save(invalidatedToken);
-                }
+                accessTokenRevocationService.revoke(jti, expiryTime.toInstant());
             } catch (ParseException | JOSEException exception) {
                 throw new AppException(ErrorCode.AUTHENTICATION_FAILED);
             }

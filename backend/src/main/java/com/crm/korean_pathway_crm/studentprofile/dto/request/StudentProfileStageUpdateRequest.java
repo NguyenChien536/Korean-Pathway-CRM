@@ -9,7 +9,7 @@ import java.util.UUID;
 
 @Getter
 @Setter
-public class StudentProfileStageUpdateRequest {
+public class StudentProfileStageUpdateRequest extends StudentProfileMutationRequest {
     // Stage trên màn hình lúc gửi yêu cầu, giúp phát hiện thẻ đã bị người khác chuyển.
     @NotNull
     private UUID expectedStageId;

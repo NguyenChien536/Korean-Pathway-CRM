@@ -14,6 +14,8 @@ import java.util.UUID;
 public interface CustomerRepository extends JpaRepository<Customer, UUID>, JpaSpecificationExecutor<Customer> {
     boolean existsByPersonId(UUID personId);
 
+    Optional<Customer> findByPersonId(UUID personId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select c from Customer c where c.id = :id")
     Optional<Customer> findForUpdate(@Param("id") UUID id);

@@ -24,6 +24,11 @@ public class Person {
     @Column(nullable = false, updatable = false)
     UUID id;
 
+    // Version do Hibernate quản lý; để null trước khi tạo entity mới.
+    @Version
+    @Column(nullable = false)
+    Long version;
+
     @Column(name = "full_name", nullable = false, length = 200)
     String fullName;
 

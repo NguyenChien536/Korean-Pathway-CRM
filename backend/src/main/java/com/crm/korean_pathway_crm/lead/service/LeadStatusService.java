@@ -1,5 +1,6 @@
 package com.crm.korean_pathway_crm.lead.service;
 
+import com.crm.korean_pathway_crm.common.persistence.VersionChecks;
 import com.crm.korean_pathway_crm.common.enums.CatalogStatus;
 import com.crm.korean_pathway_crm.common.security.CurrentActorService;
 import com.crm.korean_pathway_crm.exception.AppException;
@@ -12,6 +13,7 @@ import com.crm.korean_pathway_crm.lead.entity.LeadStatusHistory;
 import com.crm.korean_pathway_crm.lead.enums.LeadStatus;
 import com.crm.korean_pathway_crm.lead.mapper.LeadMapper;
 import com.crm.korean_pathway_crm.lead.mapper.LeadStatusMapper;
+import com.crm.korean_pathway_crm.lead.event.LeadDashboardChanged;
 import com.crm.korean_pathway_crm.lead.repository.LeadRepository;
 import com.crm.korean_pathway_crm.lead.repository.LeadStatusHistoryRepository;
 import com.crm.korean_pathway_crm.person.entity.Person;
@@ -29,6 +31,7 @@ import com.crm.korean_pathway_crm.user.entity.User;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,6 +44,7 @@ import java.util.UUID;
 public class LeadStatusService {
     LeadStatusHistoryRepository leadStatusHistoryRepository;
     LeadRepository leadRepository;
+    ApplicationEventPublisher events;
     LeadAccessPolicy leadAccessPolicy;
     StageHistoryRepository stageHistoryRepository;
     CurrentActorService currentActorService;
@@ -56,7 +60,9 @@ public class LeadStatusService {
     @Transactional
     @PreAuthorize("hasAuthority('LEADS.UPDATE')")
     public LeadResponse markLost(UUID leadId, LeadStatusUpdateRequest request) {
-        if (leadId == null || request == null || request.getReason() == null
+        if (request == null) throw new AppException(ErrorCode.INVALID_REQUEST);
+        VersionChecks.requireValid(request.getExpectedVersion());
+        if (leadId == null || request.getReason() == null
                 || request.getReason().isBlank()
                 || request.getReason().length() > 500) {
             throw new AppException(ErrorCode.INVALID_REQUEST);
@@ -69,6 +75,7 @@ public class LeadStatusService {
                 .orElseThrow(() -> new AppException(ErrorCode.LEAD_NOT_FOUND));
 
         leadAccessPolicy.ensureAccessible(lead, actor);
+        VersionChecks.requireCurrent(lead.getVersion(), request.getExpectedVersion());
         if (lead.getStatus() != LeadStatus.OPEN) {
             throw new AppException(ErrorCode.LEAD_NOT_MODIFIABLE);
         }
@@ -114,6 +121,7 @@ public class LeadStatusService {
 
         // Flush cả Lead và hai lịch sử; transaction sẽ rollback tất cả nếu bước sau bị lỗi.
         Lead savedLead = leadRepository.saveAndFlush(lead);
+        events.publishEvent(new LeadDashboardChanged());
 
         Person person = personService.getById(savedLead.getPersonId());
         String phone = personContactService.findFirstValue(person.getId(), PersonContactType.PHONE);

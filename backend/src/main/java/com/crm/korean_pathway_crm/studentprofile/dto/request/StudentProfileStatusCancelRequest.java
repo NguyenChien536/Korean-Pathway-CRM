@@ -11,7 +11,7 @@ import java.util.UUID;
 
 @Getter
 @Setter
-public class StudentProfileStatusCancelRequest {
+public class StudentProfileStatusCancelRequest extends StudentProfileMutationRequest {
     // Trạng thái người dùng đang nhìn thấy trước khi gửi yêu cầu.
     @NotNull
     private StudentProfileStatus expectedStatus;

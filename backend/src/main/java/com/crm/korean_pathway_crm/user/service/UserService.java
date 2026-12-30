@@ -1,5 +1,6 @@
 package com.crm.korean_pathway_crm.user.service;
 
+import com.crm.korean_pathway_crm.common.persistence.VersionChecks;
 import com.crm.korean_pathway_crm.auth.service.RefreshTokenService;
 import com.crm.korean_pathway_crm.common.security.CurrentActorService;
 import com.crm.korean_pathway_crm.exception.AppException;
@@ -150,11 +151,14 @@ public class UserService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     @PreAuthorize("hasAuthority('USERS.MANAGE')")
     public UserResponse updateUser(UUID id, UserUpdateRequest request) {
+        if (request == null) throw new AppException(ErrorCode.INVALID_REQUEST);
+        VersionChecks.requireValid(request.getExpectedVersion());
         lockAdminMembership();
         User actor = currentActorService.requireCurrentActor();
         User user = findUser(id);
 
         ensureCanManageUser(actor, user);
+        VersionChecks.requireCurrent(user.getVersion(), request.getExpectedVersion());
         if (request.getUsername() != null) {
             ensureUsernameAvailable(normalizeRequired(request.getUsername(), 2), id);
         }
@@ -209,7 +213,10 @@ public class UserService {
 
     @Transactional
     public UserResponse updateMyInfo(MyInfoUpdateRequest request) {
+        if (request == null) throw new AppException(ErrorCode.INVALID_REQUEST);
+        VersionChecks.requireValid(request.getExpectedVersion());
         User user = currentActorService.requireCurrentActor();
+        VersionChecks.requireCurrent(user.getVersion(), request.getExpectedVersion());
         if (request.getUsername() != null) {
             String username = normalizeRequired(request.getUsername(), 2);
             ensureUsernameAvailable(username, user.getId());
@@ -257,7 +264,8 @@ public class UserService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     @PreAuthorize("hasAuthority('USERS.MANAGE')")
-    public void deleteUser(UUID userId) {
+    public void deleteUser(UUID userId, Long expectedVersion) {
+        VersionChecks.requireValid(expectedVersion);
         lockAdminMembership();
         User actor = currentActorService.requireCurrentActor();
         User user = findUser(userId);
@@ -270,14 +278,16 @@ public class UserService {
         }
 
         if (!user.isActive()) {
+            VersionChecks.requireCurrentOrImmediateRetry(user.getVersion(), expectedVersion);
             return;
         }
 
+        VersionChecks.requireCurrent(user.getVersion(), expectedVersion);
         ensureCanRemoveActiveAdmin(user);
         user.setActive(false);
         user.setUpdatedBy(actor);
         user.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
-        userRepository.save(user);
+        userRepository.saveAndFlush(user);
         refreshTokenService.revokeAllUserRefreshTokens(user.getUsername());
     }
     private boolean updatePasswordIfRequested(User user, UserUpdateRequest request) {
@@ -307,7 +317,7 @@ public class UserService {
         if (!isSystemAdmin(actor)) {
             throw new AppException(ErrorCode.ACCESS_DENIED);
         }
-        Role role = roleRepository.findById(roleId)
+        Role role = roleRepository.findByIdForUpdate(roleId)
                 .orElseThrow(() -> new AppException(ErrorCode.ROLE_NOT_FOUND));
         if (role.getStatus() != RoleStatus.ACTIVE) {
             throw new AppException(ErrorCode.ROLE_INACTIVE);

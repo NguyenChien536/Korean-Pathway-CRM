@@ -1,6 +1,7 @@
 package com.crm.korean_pathway_crm.lead.repository;
 
 import com.crm.korean_pathway_crm.lead.entity.Lead;
+import com.crm.korean_pathway_crm.lead.enums.LeadStatus;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -13,6 +14,11 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface LeadRepository extends JpaRepository<Lead, UUID>, JpaSpecificationExecutor<Lead> {
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Lead> findByPersonIdAndStatusAndDeletedAtIsNull(UUID personId, LeadStatus status);
+
+    boolean existsByPersonIdAndDeletedAtIsNull(UUID personId);
+
     @Query("select count(l) > 0 from Lead l where l.personId = :personId and l.deletedAt is null " +
             "and l.status = com.crm.korean_pathway_crm.lead.enums.LeadStatus.OPEN " +
             "and (l.assignedTo is null or l.assignedTo <> :actorId)")

@@ -1,5 +1,6 @@
 package com.crm.korean_pathway_crm.customer.service;
 
+import com.crm.korean_pathway_crm.common.persistence.VersionChecks;
 import com.crm.korean_pathway_crm.common.security.CurrentActorService;
 import com.crm.korean_pathway_crm.customer.dto.response.CustomerResponse;
 import com.crm.korean_pathway_crm.customer.dto.request.CustomerFilterRequest;
@@ -24,6 +25,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -48,7 +50,7 @@ public class CustomerService {
     private final CustomerMapper customerMapper;
     private final LeadRepository leadRepository;
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     @PreAuthorize("hasAuthority('CUSTOMERS.READ')")
     public PageResponse<CustomerResponse> getCustomers(CustomerFilterRequest request) {
         if (request == null || request.getPage() < 0 || request.getSize() < 1 || request.getSize() > 100
@@ -99,7 +101,7 @@ public class CustomerService {
         }));
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     @PreAuthorize("hasAuthority('CUSTOMERS.READ')")
     public CustomerResponse getCustomerById(UUID customerId) {
         if (customerId == null) {
@@ -125,20 +127,25 @@ public class CustomerService {
     @Transactional
     @PreAuthorize("hasAuthority('CUSTOMERS.UPDATE')")
     public CustomerResponse updateCustomer(UUID customerId, CustomerUpdateRequest request) {
-        if (customerId == null || request == null || (request.getFullName() == null
+        if (request == null) throw new AppException(ErrorCode.INVALID_REQUEST);
+        VersionChecks.requireValid(request.getExpectedVersion());
+        if (customerId == null || (request.getFullName() == null
                 && request.getPhone() == null && request.getEmail() == null && request.getStatus() == null)) {
             throw new AppException(ErrorCode.INVALID_REQUEST);
         }
+        VersionChecks.requireValid(request.getExpectedPersonVersion());
         User actor = currentActorService.requireCurrentActor();
         Customer customer = customerRepository.findForUpdate(customerId)
                 .orElseThrow(() -> new AppException(ErrorCode.CUSTOMER_NOT_FOUND));
         customerAccessPolicy.ensureAccessible(customer, actor);
+        VersionChecks.requireCurrent(customer.getVersion(), request.getExpectedVersion());
         if (customer.getStatus() == CustomerStatus.BLOCKED
                 && !customerAccessPolicy.canAccessAll(actor)) {
             throw new AppException(ErrorCode.ACCESS_DENIED);
         }
         Person person = personRepository.findActiveForUpdate(customer.getPersonId())
                 .orElseThrow(() -> new AppException(ErrorCode.CUSTOMER_NOT_FOUND));
+        VersionChecks.requireCurrent(person.getVersion(), request.getExpectedPersonVersion());
 
         if (!customerAccessPolicy.canAccessAll(actor)
                 && (request.getFullName() != null || request.getPhone() != null || request.getEmail() != null)
@@ -149,6 +156,10 @@ public class CustomerService {
         if (request.getStatus() != null && request.getStatus() != customer.getStatus()) {
             if (!customerAccessPolicy.canAccessAll(actor)) throw new AppException(ErrorCode.ACCESS_DENIED);
             customer.setStatus(request.getStatus());
+        }
+        // Person được dùng chung với Lead; mọi thay đổi contact cũng phải tiến version của Person.
+        if (request.getFullName() != null || request.getPhone() != null || request.getEmail() != null) {
+            person.setUpdatedBy(actor);
         }
         if (request.getFullName() != null) {
             String name = request.getFullName().strip().replaceAll("\\s+", " ");
@@ -163,6 +174,7 @@ public class CustomerService {
             personContactService.updatePreferredContact(person, PersonContactType.EMAIL, request.getEmail());
         }
         customer.setUpdatedBy(actor.getId());
+        customer.setUpdatedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC));
         customerRepository.saveAndFlush(customer);
         personRepository.flush();
         return customerMapper.toCustomerResponse(customer, person,

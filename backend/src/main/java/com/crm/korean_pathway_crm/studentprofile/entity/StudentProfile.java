@@ -11,6 +11,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -35,6 +36,12 @@ public class StudentProfile {
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
+
+    // Hibernate tăng version khi cập nhật. Request cũ không được tác động lên vòng xử lý mới.
+    // Để null trước persist để Spring Data nhận đúng đây là entity mới; Hibernate khởi tạo bằng 0.
+    @Version
+    @Column(nullable = false)
+    private Long version;
 
     @Column(name = "customer_id", nullable = false, updatable = false)
     private UUID customerId;

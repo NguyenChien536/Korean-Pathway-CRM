@@ -1,6 +1,7 @@
 package com.crm.korean_pathway_crm.studentprofile.controller;
 
 import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileStatusCancelRequest;
+import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileStatusCompleteRequest;
 import com.crm.korean_pathway_crm.studentprofile.dto.request.StudentProfileStatusUpdateRequest;
 import com.crm.korean_pathway_crm.studentprofile.dto.response.StudentProfileResponse;
 import com.crm.korean_pathway_crm.studentprofile.service.StudentProfileStatusService;
@@ -32,5 +33,12 @@ public class StudentProfileStatusController {
             @PathVariable UUID profileId, @Valid @RequestBody StudentProfileStatusCancelRequest request) {
         return ApiResponse.<StudentProfileResponse>builder()
                 .result(service.cancel(profileId, request)).build();
+    }
+
+    @PatchMapping("/complete")
+    public ApiResponse<StudentProfileResponse> complete(
+            @PathVariable UUID profileId, @Valid @RequestBody StudentProfileStatusCompleteRequest request) {
+        return ApiResponse.<StudentProfileResponse>builder()
+                .result(service.complete(profileId, request)).build();
     }
 }

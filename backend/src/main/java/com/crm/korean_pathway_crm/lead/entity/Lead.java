@@ -28,6 +28,11 @@ public class Lead {
     @Column(nullable = false, updatable = false)
     UUID id;
 
+    // Version do Hibernate quản lý; để null trước khi tạo entity mới.
+    @Version
+    @Column(nullable = false)
+    Long version;
+
     // The service resolves and validates these IDs; the database enforces the foreign keys.
     @Column(name = "person_id", nullable = false)
     UUID personId;

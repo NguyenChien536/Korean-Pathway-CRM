@@ -9,4 +9,6 @@ import java.util.UUID;
 
 public interface LeadSourceRepository extends JpaRepository<LeadSource, UUID> {
     Optional<LeadSource> findByIdAndStatus(UUID id, CatalogStatus status);
+
+    Optional<LeadSource> findByCodeAndStatus(String code, CatalogStatus status);
 }

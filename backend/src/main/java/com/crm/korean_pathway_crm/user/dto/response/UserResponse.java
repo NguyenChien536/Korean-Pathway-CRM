@@ -19,6 +19,7 @@ import java.util.UUID;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class UserResponse {
     UUID id;
+    Long version;
     String username;
     String email;
     String fullName;

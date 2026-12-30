@@ -67,6 +67,8 @@ public enum ErrorCode {
     PROFILE_HOLD_REASON_REQUIRED(7009, "Cần nhập lý do tạm dừng hồ sơ", HttpStatus.BAD_REQUEST),
     PROFILE_CANCEL_NOT_ALLOWED(7010, "Chỉ được hủy hồ sơ đang xử lý hoặc tạm dừng", HttpStatus.CONFLICT),
     PROFILE_CANCEL_STAGE_UNAVAILABLE(7011, "Giai đoạn hủy của pipeline hồ sơ chưa được cấu hình hợp lệ", HttpStatus.CONFLICT),
+    PROFILE_COMPLETE_NOT_ALLOWED(7012, "Chỉ được hoàn tất hồ sơ đang mở; hồ sơ tạm dừng cần tiếp tục xử lý trước", HttpStatus.CONFLICT),
+    PROFILE_COMPLETE_STAGE_UNAVAILABLE(7013, "Giai đoạn đã bay của pipeline hồ sơ chưa được cấu hình hợp lệ", HttpStatus.CONFLICT),
 
     RESOURCE_NOT_FOUND(9000, "Không tìm thấy tài nguyên yêu cầu", HttpStatus.NOT_FOUND),
     METHOD_NOT_ALLOWED(9001, "Phương thức HTTP không được hỗ trợ", HttpStatus.METHOD_NOT_ALLOWED),
@@ -74,10 +76,13 @@ public enum ErrorCode {
     INVALID_PARAMETER(9003, "Tham số yêu cầu không đúng định dạng", HttpStatus.BAD_REQUEST),
     MISSING_PARAMETER(9004, "Thiếu tham số bắt buộc", HttpStatus.BAD_REQUEST),
     DATA_CONFLICT(9005, "Dữ liệu bị trùng hoặc vi phạm ràng buộc liên kết", HttpStatus.CONFLICT),
-    CONCURRENT_MODIFICATION(9006, "Dữ liệu đang được thay đổi bởi yêu cầu khác, vui lòng thử lại", HttpStatus.CONFLICT),
+    CONCURRENT_MODIFICATION(9006, "Dữ liệu đã thay đổi hoặc đang được cập nhật, vui lòng tải lại và kiểm tra trước khi lưu", HttpStatus.CONFLICT),
     FILE_TOO_LARGE(9007, "Tệp tải lên vượt quá dung lượng cho phép", HttpStatus.PAYLOAD_TOO_LARGE),
     DATABASE_UNAVAILABLE(9008, "Tạm thời không thể truy cập dữ liệu, vui lòng thử lại sau", HttpStatus.SERVICE_UNAVAILABLE),
-    RESPONSE_TYPE_NOT_ACCEPTABLE(9009, "Không thể trả về định dạng dữ liệu được yêu cầu", HttpStatus.NOT_ACCEPTABLE);
+    RESPONSE_TYPE_NOT_ACCEPTABLE(9009, "Không thể trả về định dạng dữ liệu được yêu cầu", HttpStatus.NOT_ACCEPTABLE),
+    LOGIN_RATE_LIMIT_EXCEEDED(9010, "Bạn đã gửi quá nhiều yêu cầu đăng nhập, vui lòng thử lại sau", HttpStatus.TOO_MANY_REQUESTS),
+    LOGIN_RATE_LIMIT_UNAVAILABLE(9011, "Tạm thời không thể kiểm tra giới hạn đăng nhập, vui lòng thử lại sau", HttpStatus.SERVICE_UNAVAILABLE),
+    INVALID_LEAD_DASHBOARD_RANGE(9012, "Khoảng ngày thống kê phải hợp lệ và không vượt quá 366 ngày", HttpStatus.BAD_REQUEST);
 
     private final int code;
     private final String message;

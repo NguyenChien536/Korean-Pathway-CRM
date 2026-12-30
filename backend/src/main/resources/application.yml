@@ -1,5 +1,7 @@
 server:
   port: ${SERVER_PORT:8081}
+  # Local/kết nối trực tiếp: bỏ qua Forwarded/X-Forwarded-* do client tự gửi.
+  forward-headers-strategy: none
   servlet:
     context-path: /crm-korean
 
@@ -8,6 +10,8 @@ spring:
     import:
       - optional:file:./backend/.local/jwt.properties
       - optional:file:./.local/jwt.properties
+      - optional:file:./backend/.local/db.properties
+      - optional:file:./.local/db.properties
   application:
     name: korean-pathway-crm
 
@@ -33,6 +37,12 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      connect-timeout: 1s
+      timeout: 1s
 
 jwt:
   signer-key: ${JWT_SIGNER_KEY:}
@@ -40,6 +50,7 @@ jwt:
   # Token lifetimes in seconds: access token 1 hour; refresh token 7 days.
   expiration: ${JWT_EXPIRATION:3600}
   refresh-expiration: ${JWT_REFRESH_EXPIRATION:604800}
+  revocation-cache-enabled: ${JWT_REVOCATION_CACHE_ENABLED:false}
 
 management:
   endpoints:
@@ -56,3 +67,23 @@ logging:
   level:
     org.springframework.security: INFO
     org.hibernate.SQL: WARN
+
+app:
+  bootstrap-admin:
+    # Chỉ bật một lần trên database mới. Không đặt thông tin đăng nhập thật trong Git.
+    enabled: ${BOOTSTRAP_ADMIN_ENABLED:false}
+    username: ${BOOTSTRAP_ADMIN_USERNAME:}
+    email: ${BOOTSTRAP_ADMIN_EMAIL:}
+    full-name: ${BOOTSTRAP_ADMIN_FULL_NAME:CRM System Administrator}
+    password: ${BOOTSTRAP_ADMIN_PASSWORD:}
+  dashboard:
+    cache:
+      enabled: ${LEAD_DASHBOARD_CACHE_ENABLED:false}
+      ttl-seconds: ${LEAD_DASHBOARD_CACHE_TTL_SECONDS:30}
+      key-prefix: ${LEAD_DASHBOARD_CACHE_KEY_PREFIX:crm:dashboard:leads:v1}
+  rate-limit:
+    login:
+      enabled: ${LOGIN_RATE_LIMIT_ENABLED:false}
+      max-requests: ${LOGIN_RATE_LIMIT_MAX_REQUESTS:10}
+      window-seconds: ${LOGIN_RATE_LIMIT_WINDOW_SECONDS:60}
+      key-prefix: ${LOGIN_RATE_LIMIT_KEY_PREFIX:crm:rate-limit:login:}

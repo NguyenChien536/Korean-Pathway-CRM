@@ -1,5 +1,7 @@
 package com.crm.korean_pathway_crm.user.dto.request;
 
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -13,6 +15,11 @@ import lombok.experimental.FieldDefaults;
 @Builder
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class MyInfoUpdateRequest {
+    // Phiên bản nhận từ màn hình đọc dữ liệu, không tự tăng ở client.
+    @NotNull
+    @PositiveOrZero
+    private Long expectedVersion;
+
     @Size(min = 2, max = 100, message = "Tên người dùng phải từ 2 đến 100 ký tự")
     @Pattern(regexp = "(?s).*\\S.*", message = "Tên người dùng không được chỉ chứa khoảng trắng")
     String username;

@@ -11,6 +11,7 @@ import java.util.UUID;
 @Setter
 public class StudentProfileResponse {
     private UUID id;
+    private Long version;
     private UUID customerId;
     private String profileNumber;
     private UUID pipelineId;
@@ -22,6 +23,7 @@ public class StudentProfileResponse {
     private String visaTypeCode;
     private StudentProfileStatus status;
     private LocalDateTime openedAt;
+    private LocalDateTime closedAt;
     private UUID createdBy;
     private LocalDateTime createdAt;
 }

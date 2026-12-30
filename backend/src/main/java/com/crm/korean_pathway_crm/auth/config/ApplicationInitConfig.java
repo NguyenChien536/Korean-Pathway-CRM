@@ -6,11 +6,14 @@ import com.crm.korean_pathway_crm.role.enums.SystemRoleCode;
 import com.crm.korean_pathway_crm.role.repository.RoleRepository;
 import com.crm.korean_pathway_crm.user.entity.User;
 import com.crm.korean_pathway_crm.user.repository.UserRepository;
+import com.crm.korean_pathway_crm.auth.service.BootstrapAdminService;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
@@ -21,13 +24,23 @@ import java.time.ZoneOffset;
 
 @Slf4j
 @Configuration
+@EnableConfigurationProperties(BootstrapAdminProperties.class)
 @RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class ApplicationInitConfig {
     PasswordEncoder passwordEncoder;
     RoleRepository roleRepository;
+
+    // Chỉ bật khi người triển khai chủ động cung cấp thông tin admin qua Environment.
+    @Bean
+    @ConditionalOnProperty(name = "app.bootstrap-admin.enabled", havingValue = "true")
+    ApplicationRunner bootstrapAdminRunner(BootstrapAdminService bootstrapAdminService) {
+        return args -> bootstrapAdminService.initialize();
+    }
+
     @Bean
     @Profile({"dev"})
+    @ConditionalOnProperty(name = "app.bootstrap-admin.enabled", havingValue = "false", matchIfMissing = true)
     ApplicationRunner applicationRunner (UserRepository userRepository){
         return args ->{
             boolean adminExists = userRepository.findByUsernameIgnoreCase("admin").isPresent()

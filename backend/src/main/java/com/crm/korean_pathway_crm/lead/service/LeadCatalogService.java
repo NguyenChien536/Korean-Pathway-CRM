@@ -52,6 +52,13 @@ public class LeadCatalogService {
                 .orElseThrow(() -> new AppException(ErrorCode.LEAD_SOURCE_NOT_FOUND));
     }
 
+    @Transactional(readOnly = true)
+    public UUID resolveActiveSourceIdByCode(String code) {
+        return leadSourceRepository.findByCodeAndStatus(code, CatalogStatus.ACTIVE)
+                .map(LeadSource::getId)
+                .orElseThrow(() -> new AppException(ErrorCode.LEAD_SOURCE_NOT_FOUND));
+    }
+
     public record InitialLeadStage(UUID pipelineId, UUID stageId) {
     }
 }

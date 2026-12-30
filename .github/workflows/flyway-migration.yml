@@ -36,10 +36,22 @@ jobs:
           --health-timeout 5s
           --health-retries 10
 
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     env:
       MIGRATION_TEST_DB_URL: jdbc:postgresql://localhost:5432/crm_migration_test
       MIGRATION_TEST_DB_USERNAME: crm_test
       MIGRATION_TEST_DB_PASSWORD: migration_test_only
+      REDIS_TEST_HOST: localhost
+      REDIS_TEST_PORT: 6379
 
     steps:
       - name: Check out repository
@@ -65,3 +77,177 @@ jobs:
           path: backend/target/surefire-reports/
           if-no-files-found: warn
           retention-days: 7
+
+  publish-image:
+    name: Publish backend image
+    needs: build-and-test
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Check out verified source
+        uses: actions/checkout@v7
+
+      - name: Build, publish and verify the image
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:sha-${GITHUB_SHA}"
+          printf '%s' "$GHCR_TOKEN" |
+            docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+
+          docker build \
+            --platform linux/amd64 \
+            --provenance=false \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --tag "$image" ./backend
+          docker push "$image"
+          docker pull "$image"
+
+          revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image")"
+          test "$revision" = "$GITHUB_SHA"
+          digest="$(docker image inspect --format '{{ index .RepoDigests 0 }}' "$image")"
+          test -n "$digest"
+          printf 'Image: `%s`\n\nDigest: `%s`\n' "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
+  verify-aws:
+    name: Verify AWS connection
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    # Chỉ kiểm tra AWS khi chạy thủ công trên nhánh develop
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop'
+
+    permissions:
+      id-token: write
+
+    steps:
+      # Xác thực với AWS thông qua OIDC
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      # Kiểm tra GitHub Actions đã nhận được IAM role chưa
+      - name: Verify AWS identity
+        run: aws sts get-caller-identity --query Arn --output text
+
+      # Gửi lệnh đến EC2 và lấy kết quả
+      - name: Verify EC2 connection
+        env:
+          INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+        run: |
+          set -euo pipefail
+
+          command_id=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --parameters '{"commands":["hostname"]}' \
+            --query "Command.CommandId" \
+            --output text)
+
+          echo "Waiting for EC2 to execute the command..."
+
+          aws ssm wait command-executed \
+            --command-id "$command_id" \
+            --instance-id "$INSTANCE_ID"
+
+          aws ssm get-command-invocation \
+            --command-id "$command_id" \
+            --instance-id "$INSTANCE_ID" \
+            --query "StandardOutputContent" \
+            --output text
+  deploy-ec2:
+    name: Deploy CRM to EC2
+    needs: publish-image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+
+    # Một lần deploy đang chạy cần có thời gian kiểm tra health và rollback.
+    concurrency:
+      group: crm-ec2-develop
+      cancel-in-progress: false
+
+    steps:
+      - name: Read deployment script from the published commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Deploy backend through Systems Manager
+        shell: bash
+        env:
+          INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$INSTANCE_ID" =~ ^i-[0-9a-f]{17}$ ]]; then
+            echo "::error::Check EC2_INSTANCE_ID for spaces or an invalid ID."
+            exit 1
+          fi
+
+          # Bỏ qua bản build cũ nếu develop đã có commit mới hơn.
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/commits/develop" --jq .sha)
+          if [[ "$latest" != "$GITHUB_SHA" ]]; then
+            echo "Skipped deployment because develop has moved to $latest." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # jq đóng gói script thành JSON. SSM chạy script trên EC2 bằng Bash.
+          parameters=$(jq -n --arg start "bash -s -- $GITHUB_SHA <<'CRM_SCRIPT'" \
+            --rawfile script deploy/deploy-ec2.sh \
+            '{commands: [($start + "\n" + $script + "\nCRM_SCRIPT")], executionTimeout: ["780"]}')
+
+          command_id=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --timeout-seconds 90 \
+            --parameters "$parameters" \
+            --query Command.CommandId --output text)
+          echo "SSM command $command_id for $GITHUB_SHA"
+
+          # SSM có thể mất vài giây để hiển thị lệnh vừa nhận.
+          for attempt in {1..180}; do
+            if ! status=$(aws ssm get-command-invocation \
+                --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+                --query Status --output text 2>ssm-error.log); then
+              if grep -q InvocationDoesNotExist ssm-error.log && (( attempt <= 6 )); then
+                sleep 5
+                continue
+              fi
+              cat ssm-error.log >&2
+              exit 1
+            fi
+            case "$status" in
+              Success)
+                echo "Healthy backend: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+                ;;
+              Pending|InProgress|Delayed) sleep 5 ;;
+              *)
+                echo "::error::SSM status $status. See Run Command history for $command_id."
+                exit 1
+                ;;
+            esac
+          done
+          echo "::error::Timed out waiting for SSM command $command_id."
+          exit 1

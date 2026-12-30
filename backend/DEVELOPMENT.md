@@ -1,5 +1,17 @@
 # Local development
 
+For the optional Redis login quota, configuration, HTTP errors and test commands, see [LOGIN_RATE_LIMITING.md](LOGIN_RATE_LIMITING.md).
+
+## Cache revoked access-token IDs
+
+Set `JWT_REVOCATION_CACHE_ENABLED=true` in the backend process or IntelliJ Run Configuration to enable the JTI cache. It uses the same `REDIS_HOST` and `REDIS_PORT` as the login limiter. The switch defaults to false. Use a distinct `JWT_ISSUER` for each environment that shares Redis.
+
+On logout, the backend verifies the access token, writes its JTI and signed expiry to PostgreSQL, and revokes the supplied refresh token in the same transaction. After commit, it sets `crm:auth:revoked-jti:<issuer>:<jti>` in Redis with the remaining lifetime of the access token. The value is a marker and Redis expires the key automatically. The cleanup job still removes expired PostgreSQL rows.
+
+Protected requests and introspection use the same JWT validator. A cached JTI is rejected immediately. A cache miss or Redis error still checks PostgreSQL, including revocations recorded before Redis was enabled. PostgreSQL remains the source of truth. Redis can skip a PostgreSQL lookup for a cached revoked token. Active tokens still require the usual database checks.
+
+To verify with Postman, log in on a disposable local database, send the access and refresh tokens to `POST /api/v1/auth/logout`, then reuse the revoked access token with `GET /api/v1/users/me`. The protected request returns 401 and the revoked refresh token cannot be rotated. The integration tests check the rollback, TTL, Redis outage and concurrent logout cases using the Redis and PostgreSQL test variables set by Backend CI.
+
 ## Enable demo data
 
 The normal Flyway migrations create the schema and reference data, but intentionally do not create an account with a known password. To bootstrap a local account and load demo data, activate the `dev` Spring profile. `ApplicationInitConfig` creates the local admin after Flyway has run; this profile also adds the repeatable migration in `src/main/resources/db/demo` to Flyway's locations.
@@ -74,17 +86,18 @@ Role assignment is restricted to `SYSTEM_ADMIN`, including the initial role of a
 
 ```json
 {
+  "expectedVersion": 0,
   "permissionCodes": ["LEADS.READ", "LEADS.UPDATE"]
 }
 ```
 
-This replaces the entire permission set and returns the resulting list under `ApiResponse.result`. An empty list removes all permissions from a role that may be edited. Missing/null collections, null/blank/oversized codes, and more than 100 distinct codes return `400`. Unknown codes return `3001` without changing the old permissions. A missing role returns `404`/`2001`.
+Read `GET /api/v1/roles/{roleId}/permissions` first. Both GET and PUT return `{roleId, version, permissions}` under `ApiResponse.result`; send the version you read as `expectedVersion` (0 above is only an example). This replaces the entire permission set. An empty list removes all permissions from a role that may be edited. Missing/null collections, null/blank/oversized codes, and more than 100 distinct codes return `400`. Unknown codes return `3001` without changing the old permissions. A missing role returns `404`/`2001`.
 
 The `SYSTEM_ADMIN` permission set is maintained by migrations: changing it through this endpoint returns `409`/`2007`. Sending its current set again is an accepted no-op. Other roles can be configured before activation or while active.
 
-Updates lock the target role, resolve all codes, and add/remove only the differences in one transaction. Retained links keep their `created_at`; identical requests do not recreate links. Concurrent replacements are serialized, with the last successful replacement defining the final set. This does not implement version-based conflict detection for stale clients. Permission changes are effective on subsequent requests using an existing access token because authorities are loaded from the database.
+Updates lock the target role, resolve all codes, and add/remove only the differences in one transaction. Retained links keep their `created_at`; identical requests do not recreate links. Replacements lock the role and compare `expectedVersion`: two different edits from the same version cannot both succeed. A stale version returns `409`/`9006`. Changing only links also advances Role.version. Repeating the current set with the current version is a no-op; an older version must reload before resubmitting. Permission changes are effective on subsequent requests using an existing access token because authorities are loaded from the database.
 
-User-management mutations acquire a write lock on the `SYSTEM_ADMIN` role row before reading account state. Every future flow that changes administrator membership must follow the same lock protocol. This intentionally serializes those mutations for this single-organization CRM. `User` uses dynamic updates so a concurrent profile-only write does not restore a stale role or active flag.
+User-management mutations acquire a write lock on the `SYSTEM_ADMIN` role row before reading account state. Every future flow that changes administrator membership must follow the same lock protocol. This intentionally serializes those mutations for this single-organization CRM. `User` uses dynamic updates and `@Version`: a concurrent profile-only write from an older entity is rejected instead of restoring the old role or active flag. Login/security-field updates may also advance User.version, so reload the edit form after a conflict.
 
 ## Verify security policies
 

@@ -83,9 +83,9 @@ public class UserController {
                 .build();
     }
     @DeleteMapping("/{userId}")
-    public ApiResponse<Void> deleteUser(@PathVariable UUID userId) {
+    public ApiResponse<Void> deleteUser(@PathVariable UUID userId, @RequestParam Long expectedVersion) {
         log.info("REST request to delete user ID: {}", userId);
-        userService.deleteUser(userId);
+        userService.deleteUser(userId, expectedVersion);
         return ApiResponse.<Void>builder()
                 .message("Account has been deactivated")
                 .build();

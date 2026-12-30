@@ -8,7 +8,7 @@ import lombok.Setter;
 
 @Getter
 @Setter
-public class StudentProfileStatusUpdateRequest {
+public class StudentProfileStatusUpdateRequest extends StudentProfileMutationRequest {
     // Trạng thái người dùng đang nhìn thấy trước khi gửi yêu cầu.
     @NotNull
     private StudentProfileStatus expectedStatus;

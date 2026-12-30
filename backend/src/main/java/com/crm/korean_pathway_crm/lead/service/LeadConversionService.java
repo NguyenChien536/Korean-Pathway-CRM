@@ -1,5 +1,6 @@
 package com.crm.korean_pathway_crm.lead.service;
 
+import com.crm.korean_pathway_crm.common.persistence.VersionChecks;
 import com.crm.korean_pathway_crm.common.enums.CatalogStatus;
 import com.crm.korean_pathway_crm.common.security.CurrentActorService;
 import com.crm.korean_pathway_crm.contract.entity.Contract;
@@ -17,6 +18,7 @@ import com.crm.korean_pathway_crm.lead.entity.LeadStatusHistory;
 import com.crm.korean_pathway_crm.lead.enums.LeadStatus;
 import com.crm.korean_pathway_crm.lead.mapper.LeadConversionMapper;
 import com.crm.korean_pathway_crm.lead.repository.LeadConversionRepository;
+import com.crm.korean_pathway_crm.lead.event.LeadDashboardChanged;
 import com.crm.korean_pathway_crm.lead.repository.LeadRepository;
 import com.crm.korean_pathway_crm.lead.repository.LeadStatusHistoryRepository;
 import com.crm.korean_pathway_crm.lead.security.LeadAccessPolicy;
@@ -30,6 +32,7 @@ import com.crm.korean_pathway_crm.pipeline.repository.PipelineStageRepository;
 import com.crm.korean_pathway_crm.pipeline.repository.StageHistoryRepository;
 import com.crm.korean_pathway_crm.user.entity.User;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,6 +47,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class LeadConversionService {
     private final LeadRepository leadRepository;
+    private final ApplicationEventPublisher events;
     private final PersonRepository personRepository;
     private final CustomerRepository customerRepository;
     private final ContractRepository contractRepository;
@@ -59,6 +63,8 @@ public class LeadConversionService {
     @Transactional
     @PreAuthorize("hasAuthority('LEADS.CONVERT')")
     public LeadConversionResponse convert(UUID leadId, LeadConversionRequest request) {
+        if (request == null) throw new AppException(ErrorCode.INVALID_REQUEST);
+        VersionChecks.requireValid(request.getExpectedVersion());
         validateRequest(leadId, request);
         String contractNumber = request.getContractNumber().strip();
         String notes = normalizeNotes(request.getNotes());
@@ -70,12 +76,15 @@ public class LeadConversionService {
         leadAccessPolicy.ensureAccessible(lead, actor);
 
         if (lead.getStatus() == LeadStatus.CONVERTED) {
+            VersionChecks.requireCurrentOrImmediateRetry(lead.getVersion(), request.getExpectedVersion());
             // Kiểm tra quyền/scope trước khi trả kết quả cũ; không tạo thêm dữ liệu khi retry.
             return replayConversion(lead, contractNumber, signedAt, notes);
         }
         if (lead.getStatus() != LeadStatus.OPEN) {
             throw new AppException(ErrorCode.LEAD_NOT_MODIFIABLE);
         }
+
+        VersionChecks.requireCurrent(lead.getVersion(), request.getExpectedVersion());
 
         // Khóa Person để các Lead khác nhau cùng Person không cùng tạo hai Customer.
         // UNIQUE(person_id) ở DB vẫn là ràng buộc cuối cùng nếu có luồng ghi khác.
@@ -119,6 +128,7 @@ public class LeadConversionService {
         lead.setLostReason(null);
         lead.setUpdatedBy(actor);
         leadRepository.saveAndFlush(lead);
+        events.publishEvent(new LeadDashboardChanged());
         return conversionMapper.toResponse(conversion, customer, contract);
     }
 
@@ -151,7 +161,7 @@ public class LeadConversionService {
     }
 
     private void validateRequest(UUID leadId, LeadConversionRequest request) {
-        if (leadId == null || request == null || request.getContractNumber() == null
+        if (leadId == null || request.getContractNumber() == null
                 || request.getContractNumber().isBlank() || request.getContractNumber().length() > 80
                 || request.getContractSignedAt() == null
                 || (request.getNotes() != null && request.getNotes().length() > 1000)) {

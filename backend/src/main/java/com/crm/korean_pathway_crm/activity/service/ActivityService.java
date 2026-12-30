@@ -42,7 +42,12 @@ public class ActivityService {
         }
 
         User actor = currentActorService.requireCurrentActor();
-        Lead lead = requireAccessibleLead(leadId, actor);
+        if (leadId == null) throw new AppException(ErrorCode.INVALID_REQUEST);
+        // Ghi tương tác dùng cùng khóa với chuyển người phụ trách/đóng Lead.
+        // Sau khi chờ khóa phải kiểm tra lại scope và trạng thái mới nhất.
+        Lead lead = leadRepository.findForStageUpdate(leadId)
+                .orElseThrow(() -> new AppException(ErrorCode.LEAD_NOT_FOUND));
+        leadAccessPolicy.ensureAccessible(lead, actor);
         if (lead.getStatus() != LeadStatus.OPEN) {
             throw new AppException(ErrorCode.LEAD_ACTIVITY_NOT_ALLOWED);
         }

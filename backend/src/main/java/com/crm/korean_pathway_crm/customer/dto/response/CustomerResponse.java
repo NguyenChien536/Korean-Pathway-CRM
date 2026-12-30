@@ -11,6 +11,8 @@ import java.util.UUID;
 @Setter
 public class CustomerResponse {
     private UUID id;
+    private Long version;
+    private Long personVersion;
     private UUID personId;
     private String customerNumber;
     private String fullName;

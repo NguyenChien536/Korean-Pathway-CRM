@@ -3,9 +3,7 @@ package com.crm.korean_pathway_crm.auth.service;
 import com.crm.korean_pathway_crm.auth.config.JwtProperties;
 import com.crm.korean_pathway_crm.auth.dto.AuthenticationRequest;
 import com.crm.korean_pathway_crm.auth.dto.AuthenticationResponse;
-import com.crm.korean_pathway_crm.auth.entity.InvalidatedToken;
 import com.crm.korean_pathway_crm.auth.entity.RefreshToken;
-import com.crm.korean_pathway_crm.auth.repository.InvalidatedTokenRepository;
 import com.crm.korean_pathway_crm.exception.AppException;
 import com.crm.korean_pathway_crm.exception.ErrorCode;
 import com.crm.korean_pathway_crm.role.entity.Role;
@@ -21,7 +19,6 @@ import com.nimbusds.jwt.SignedJWT;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -51,7 +48,7 @@ class AuthenticationDateTimeTest {
     @Mock
     private RefreshTokenService refreshTokenService;
     @Mock
-    private InvalidatedTokenRepository invalidatedTokenRepository;
+    private AccessTokenRevocationService accessTokenRevocationService;
     @Mock private JwtDecoder jwtDecoder;
 
     private AuthenticationService service;
@@ -61,7 +58,7 @@ class AuthenticationDateTimeTest {
         JwtProperties properties = new JwtProperties();
         properties.setSignerKey(TEST_SIGNING_KEY);
         service = new AuthenticationService(properties, userRepository, passwordEncoder,
-                refreshTokenService, invalidatedTokenRepository, jwtDecoder);
+                refreshTokenService, accessTokenRevocationService, jwtDecoder);
     }
 
     @Test
@@ -110,23 +107,13 @@ class AuthenticationDateTimeTest {
     }
 
     @Test
-    void logoutStoresJwtExpiryAsUtcLocalDateTimeAndRevokesRefreshToken() throws Exception {
+    void logoutPassesSignedJwtExpiryAndRevokesRefreshToken() throws Exception {
         Instant expiry = Instant.parse("2099-01-02T03:04:05Z");
 
         service.logout("Bearer " + signedToken("logout-token", expiry), "refresh-token");
 
-        ArgumentCaptor<InvalidatedToken> token = ArgumentCaptor.forClass(InvalidatedToken.class);
-        verify(invalidatedTokenRepository).save(token.capture());
-        assertThat(token.getValue().getId()).isEqualTo("logout-token");
-        assertThat(token.getValue().getExpiryTime()).isEqualTo(LocalDateTime.of(2099, 1, 2, 3, 4, 5));
+        verify(accessTokenRevocationService).revoke("logout-token", expiry);
         verify(refreshTokenService).revokeRefreshToken("refresh-token");
-    }
-
-    @Test
-    void logoutDoesNotStoreAlreadyExpiredJwt() throws Exception {
-        service.logout("Bearer " + signedToken("expired-token", Instant.parse("2000-01-01T00:00:00Z")), null);
-
-        verifyNoInteractions(invalidatedTokenRepository, refreshTokenService);
     }
 
     @Test
@@ -134,7 +121,7 @@ class AuthenticationDateTimeTest {
         service.logout(null, "refresh-token");
 
         verify(refreshTokenService).revokeRefreshToken("refresh-token");
-        verifyNoInteractions(invalidatedTokenRepository);
+        verifyNoInteractions(accessTokenRevocationService);
     }
 
     @Test
@@ -142,7 +129,7 @@ class AuthenticationDateTimeTest {
         AppException exception = assertThrows(AppException.class, () -> service.logout("Bearer malformed", null));
 
         assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.AUTHENTICATION_FAILED);
-        verifyNoInteractions(invalidatedTokenRepository, refreshTokenService);
+        verifyNoInteractions(accessTokenRevocationService, refreshTokenService);
     }
 
     private String signedToken(String id, Instant expiry) throws JOSEException {

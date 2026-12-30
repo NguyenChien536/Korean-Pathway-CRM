@@ -25,7 +25,7 @@ class StudentProfileStageControllerTest {
         mvc.perform(get("/api/v1/student-profiles/{id}/stages", id)).andExpect(status().isOk());
         mvc.perform(patch("/api/v1/student-profiles/{id}/stage", id)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"expectedStageId\":\"" + expected + "\",\"targetStageId\":\"" + target + "\"}"))
+                .content("{\"expectedVersion\":0,\"expectedStageId\":\"" + expected + "\",\"targetStageId\":\"" + target + "\"}"))
                 .andExpect(status().isOk());
         verify(service).getAvailableStages(id);
         verify(service).updateStage(eq(id), argThat(request ->
@@ -38,8 +38,8 @@ class StudentProfileStageControllerTest {
         var mvc = MockMvcBuilders.standaloneSetup(new StudentProfileStageController(service)).build();
         UUID id = UUID.randomUUID();
         String validIds = "\"expectedStageId\":\"" + id + "\",\"targetStageId\":\"" + id + "\"";
-        for (String body : new String[] {"{}", "{\"expectedStageId\":\"" + id + "\"}",
-                "{\"targetStageId\":\"" + id + "\"}", "{\"expectedStageId\":\"bad\",\"targetStageId\":\"" + id + "\"}",
+        for (String body : new String[] {"{}", "{\"expectedVersion\":0,\"expectedStageId\":\"" + id + "\"}",
+                "{\"targetStageId\":\"" + id + "\"}", "{\"expectedVersion\":0,\"expectedStageId\":\"bad\",\"targetStageId\":\"" + id + "\"}",
                 "{" + validIds + ",\"reason\":\"" + "x".repeat(1001) + "\"}"}) {
             mvc.perform(patch("/api/v1/student-profiles/{id}/stage", id)
                     .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isBadRequest());

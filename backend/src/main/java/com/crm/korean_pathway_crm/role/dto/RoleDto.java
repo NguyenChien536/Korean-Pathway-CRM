@@ -14,6 +14,7 @@ import java.util.UUID;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class RoleDto {
      UUID id;
+     Long version;
      String code;
      String name;
      String description;

@@ -40,6 +40,7 @@ public class StudentProfileStageService {
     private final CustomerAccessPolicy accessPolicy;
     private final StudentProfileMapper profileMapper;
     private final StudentProfileStageMapper stageMapper;
+    private final StudentProfileVersionPolicy versionPolicy;
 
     @Transactional(readOnly = true)
     @PreAuthorize("hasAuthority('PROFILES.READ')")
@@ -61,6 +62,7 @@ public class StudentProfileStageService {
     @PreAuthorize("hasAuthority('PROFILES.UPDATE')")
     public StudentProfileResponse updateStage(UUID profileId, StudentProfileStageUpdateRequest request) {
         if (profileId == null || request == null || request.getExpectedStageId() == null
+                || request.getExpectedVersion() == null || request.getExpectedVersion() < 0
                 || request.getTargetStageId() == null
                 || (request.getReason() != null && request.getReason().length() > 1000)) {
             throw new AppException(ErrorCode.INVALID_REQUEST);
@@ -74,6 +76,7 @@ public class StudentProfileStageService {
             throw new AppException(ErrorCode.PROFILE_NOT_MODIFIABLE);
         }
         ensureActivePipeline(profile.getPipelineId());
+        versionPolicy.requireCurrent(profile, request.getExpectedVersion());
         if (!profile.getStageId().equals(request.getExpectedStageId())) {
             throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
         }

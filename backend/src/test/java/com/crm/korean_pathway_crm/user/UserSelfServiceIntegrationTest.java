@@ -277,7 +277,30 @@ class UserSelfServiceIntegrationTest {
     }
 
     private HttpResponse<String> patch(Map<String, ?> body) throws Exception {
-        return request("PATCH", "/api/v1/users/me", json.writeValueAsString(body), access);
+        Map<String, Object> form = new HashMap<>(body);
+        form.putIfAbsent("expectedVersion", storedUser().getVersion());
+        return request("PATCH", "/api/v1/users/me", json.writeValueAsString(form), access);
+    }
+
+    @Test
+    void missingOrNegativeVersionIsRejectedAtTheHttpBoundary() throws Exception {
+        for (String body : new String[]{"{\"phone\":\"0912345678\"}",
+                "{\"expectedVersion\":-1,\"phone\":\"0912345678\"}"}) {
+            assertError(request("PATCH", "/api/v1/users/me", body, access), 400, 1010);
+        }
+        assertThat(storedUser().getPhone()).isEqualTo(user.getPhone());
+    }
+
+    @Test
+    void stalePersonalInfoReturnsConflictAndFreshFormCanSaveAgain() throws Exception {
+        String firstPhone = nextPhone();
+        String secondPhone = nextPhone();
+        Long originalVersion = storedUser().getVersion();
+        var first = result(patch(Map.of("expectedVersion", originalVersion, "phone", firstPhone)));
+        assertError(patch(Map.of("expectedVersion", originalVersion, "phone", secondPhone)), 409, 9006);
+        assertThat(storedUser().getPhone()).isEqualTo(firstPhone);
+        assertThat(result(patch(Map.of("expectedVersion", first.get("version"), "phone", secondPhone))))
+                .containsEntry("phone", secondPhone);
     }
 
     private HttpResponse<String> changePassword(Map<String, String> body) throws Exception {

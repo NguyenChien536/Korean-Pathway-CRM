@@ -16,6 +16,7 @@ public interface UserMapper {
     // Maps only client-editable profile fields. Password hashing, role lookup, and audit actor assignment
     // belong in the service layer; the service must reject mismatched confirmation passwords and inactive roles.
     @BeanMapping(builder = @org.mapstruct.Builder(disableBuilder = true))
+    @Mapping(target = "version", ignore = true)
     @Mapping(target = "id", ignore = true)
     @Mapping(target = "passwordHash", ignore = true)
     @Mapping(target = "role", ignore = true)
@@ -43,6 +44,7 @@ public interface UserMapper {
             nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE,
             builder = @org.mapstruct.Builder(disableBuilder = true)
     )
+    @Mapping(target = "version", ignore = true)
     @Mapping(target = "id", ignore = true)
     @Mapping(target = "passwordHash", ignore = true)
     @Mapping(target = "role", ignore = true)

@@ -20,6 +20,11 @@ public class Customer {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
+    // Version do Hibernate quản lý; để null trước khi tạo entity mới.
+    @Version
+    @Column(nullable = false)
+    private Long version;
+
     // Giữ nguyên danh tính Person khi chuyển từ Lead sang khách hàng chính thức.
     @Column(name = "person_id", nullable = false, unique = true, updatable = false)
     private UUID personId;

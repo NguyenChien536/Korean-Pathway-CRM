@@ -94,7 +94,7 @@ class LeadStatusIntegrationTest {
         assertThat(jdbc.queryForObject("select updated_by from leads where id = ?", UUID.class, lead.getId()))
                 .isEqualTo(counselor.getId());
 
-        assertError(() -> service.markLost(lead.getId(), request("Lặp lại")), ErrorCode.LEAD_NOT_MODIFIABLE);
+        assertError(() -> service.markLost(lead.getId(), request("Lặp lại")), ErrorCode.CONCURRENT_MODIFICATION);
         assertThat(historyCount()).isEqualTo(1);
         assertThat(statusHistoryCount()).isEqualTo(1);
     }
@@ -102,10 +102,10 @@ class LeadStatusIntegrationTest {
     @Test
     void counselorCannotCloseAnotherCounselorsOrUnassignedLead() {
         lead.setAssignedTo(UUID.randomUUID());
-        leads.saveAndFlush(lead);
+        lead = leads.saveAndFlush(lead);
         assertError(() -> service.markLost(lead.getId(), request("Không còn nhu cầu")), ErrorCode.LEAD_NOT_FOUND);
         lead.setAssignedTo(null);
-        leads.saveAndFlush(lead);
+        lead = leads.saveAndFlush(lead);
         assertError(() -> service.markLost(lead.getId(), request("Không còn nhu cầu")), ErrorCode.LEAD_NOT_FOUND);
         assertNoChanges();
     }
@@ -117,7 +117,7 @@ class LeadStatusIntegrationTest {
         counselor.setRole(manager);
         users.saveAndFlush(counselor);
         lead.setAssignedTo(UUID.randomUUID());
-        leads.saveAndFlush(lead);
+        lead = leads.saveAndFlush(lead);
         assertThat(service.markLost(lead.getId(), request("Không còn nhu cầu")).getStatus())
                 .isEqualTo(LeadStatus.LOST);
     }
@@ -126,14 +126,14 @@ class LeadStatusIntegrationTest {
     void rejectsMissingDeletedAndClosedLeads() {
         assertError(() -> service.markLost(UUID.randomUUID(), request("Lý do")), ErrorCode.LEAD_NOT_FOUND);
         lead.setDeletedAt(LocalDateTime.now(ZoneOffset.UTC));
-        leads.saveAndFlush(lead);
+        lead = leads.saveAndFlush(lead);
         assertError(() -> service.markLost(lead.getId(), request("Lý do")), ErrorCode.LEAD_NOT_FOUND);
         lead.setDeletedAt(null);
         for (LeadStatus status : new LeadStatus[]{LeadStatus.LOST, LeadStatus.ARCHIVED, LeadStatus.CONVERTED}) {
             lead.setStatus(status);
             lead.setLostReason("Lý do cũ");
             lead.setConvertedAt(status == LeadStatus.CONVERTED ? LocalDateTime.now(ZoneOffset.UTC) : null);
-            leads.saveAndFlush(lead);
+            lead = leads.saveAndFlush(lead);
             assertError(() -> service.markLost(lead.getId(), request("Lý do mới")), ErrorCode.LEAD_NOT_MODIFIABLE);
         }
         assertThat(historyCount()).isZero();
@@ -230,6 +230,7 @@ class LeadStatusIntegrationTest {
 
     private LeadStatusUpdateRequest request(String reason) {
         LeadStatusUpdateRequest request = new LeadStatusUpdateRequest();
+        request.setExpectedVersion(lead.getVersion());
         request.setReason(reason);
         return request;
     }

@@ -154,10 +154,10 @@ class LeadConversionIntegrationTest {
     @Test
     void counselorCannotConvertOrReplayOutsideAssignedScope() {
         lead.setAssignedTo(UUID.randomUUID());
-        leads.saveAndFlush(lead);
+        lead = leads.saveAndFlush(lead);
         assertError(() -> service.convert(lead.getId(), request(contractNumber)), ErrorCode.LEAD_NOT_FOUND);
         lead.setAssignedTo(counselor.getId());
-        leads.saveAndFlush(lead);
+        lead = leads.saveAndFlush(lead);
         service.convert(lead.getId(), request(contractNumber));
         Lead converted = leads.findById(lead.getId()).orElseThrow();
         converted.setAssignedTo(UUID.randomUUID());
@@ -173,7 +173,7 @@ class LeadConversionIntegrationTest {
         counselor.setRole(manager);
         users.saveAndFlush(counselor);
         lead.setAssignedTo(null);
-        leads.saveAndFlush(lead);
+        lead = leads.saveAndFlush(lead);
         assertThat(service.convert(lead.getId(), request(contractNumber)).getCustomerId()).isNotNull();
     }
 
@@ -210,14 +210,14 @@ class LeadConversionIntegrationTest {
     void deletedOrClosedLeadAndDeletedPersonAreRejected() {
         lead.setStatus(LeadStatus.LOST);
         lead.setLostReason("Lý do");
-        leads.saveAndFlush(lead);
+        lead = leads.saveAndFlush(lead);
         assertError(() -> service.convert(lead.getId(), request(contractNumber)), ErrorCode.LEAD_NOT_MODIFIABLE);
         lead.setStatus(LeadStatus.OPEN);
         lead.setDeletedAt(LocalDateTime.now(ZoneOffset.UTC));
-        leads.saveAndFlush(lead);
+        lead = leads.saveAndFlush(lead);
         assertError(() -> service.convert(lead.getId(), request(contractNumber)), ErrorCode.LEAD_NOT_FOUND);
         lead.setDeletedAt(null);
-        leads.saveAndFlush(lead);
+        lead = leads.saveAndFlush(lead);
         Person person = persons.findById(lead.getPersonId()).orElseThrow();
         person.setDeletedAt(LocalDateTime.now(ZoneOffset.UTC));
         persons.saveAndFlush(person);
@@ -349,6 +349,7 @@ class LeadConversionIntegrationTest {
 
     private LeadConversionRequest request(String number) {
         LeadConversionRequest request = new LeadConversionRequest();
+        request.setExpectedVersion(lead.getVersion());
         request.setContractNumber(number);
         request.setContractSignedAt(signedAt);
         request.setNotes("Đã đối chiếu hợp đồng giấy");

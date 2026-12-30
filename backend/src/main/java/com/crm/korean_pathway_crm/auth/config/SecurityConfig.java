@@ -1,18 +1,24 @@
 package com.crm.korean_pathway_crm.auth.config;
 
-import com.crm.korean_pathway_crm.auth.repository.InvalidatedTokenRepository;
+import com.crm.korean_pathway_crm.auth.filter.LoginRateLimitFilter;
+import com.crm.korean_pathway_crm.auth.service.LoginRateLimitService;
+import com.crm.korean_pathway_crm.auth.service.AccessTokenRevocationService;
 import com.crm.korean_pathway_crm.user.repository.UserRepository;
 import com.crm.korean_pathway_crm.user.entity.User;
 import com.crm.korean_pathway_crm.user.dto.response.ApiResponse;
 import com.crm.korean_pathway_crm.role.enums.RoleStatus;
 import com.crm.korean_pathway_crm.role.repository.RoleRepository;
 import com.crm.korean_pathway_crm.exception.ErrorCode;
+import com.crm.korean_pathway_crm.integration.controller.MockLeadWebhookController;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
+import io.micrometer.core.instrument.MeterRegistry;
 import tools.jackson.databind.json.JsonMapper;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -37,6 +43,7 @@ import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 
 import javax.crypto.spec.SecretKeySpec;
 import java.io.IOException;
@@ -55,12 +62,27 @@ import java.util.LinkedHashSet;
 @EnableConfigurationProperties(JwtProperties.class)
 public class SecurityConfig {
     @Bean
+    public LoginRateLimitFilter loginRateLimitFilter(LoginRateLimitService service,
+                                                      LoginRateLimitProperties properties,
+                                                      JsonMapper json, MeterRegistry metrics) {
+        return new LoginRateLimitFilter(service, properties, json, metrics);
+    }
+
+    @Bean
+    public FilterRegistrationBean<LoginRateLimitFilter> loginRateLimitFilterRegistration(LoginRateLimitFilter filter) {
+        // Filter chỉ chạy trong SecurityFilterChain, tránh Spring Boot đăng ký thêm ở servlet container.
+        FilterRegistrationBean<LoginRateLimitFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
+
+    @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder(10);
     }
 
     @Bean
-    public JwtDecoder jwtDecoder(JwtProperties properties, InvalidatedTokenRepository invalidatedTokens,
+    public JwtDecoder jwtDecoder(JwtProperties properties, AccessTokenRevocationService accessTokenRevocations,
                                  UserRepository users) {
         byte[] keyBytes = properties.signingKeyBytes();
         NimbusJwtDecoder decoder = NimbusJwtDecoder
@@ -71,7 +93,7 @@ public class SecurityConfig {
         OAuth2TokenValidator<Jwt> notRevoked = token -> {
             if (token.getExpiresAt() == null || token.getIssuedAt() == null
                     || token.getId() == null || token.getId().isBlank()
-                    || invalidatedTokens.existsById(token.getId())) {
+                    || accessTokenRevocations.isRevoked(token.getId())) {
                 return OAuth2TokenValidatorResult.failure(
                         new OAuth2Error("invalid_token", "Token is missing required claims or has been revoked", null));
             }
@@ -169,16 +191,27 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtAuthenticationConverter converter,
                                                   BearerTokenResolver resolver, AuthenticationEntryPoint entryPoint,
-                                                  AccessDeniedHandler deniedHandler) throws Exception {
+                                                  AccessDeniedHandler deniedHandler,
+                                                  LoginRateLimitFilter loginRateLimitFilter,
+                                                  Environment environment) throws Exception {
+        boolean mockWebhookEnabled = environment.matchesProfiles("dev")
+                && environment.getProperty("integration.mock-webhook.enabled", Boolean.class, false);
         http
+                .addFilterBefore(loginRateLimitFilter, BearerTokenAuthenticationFilter.class)
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(authorize -> authorize
-                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        .requestMatchers(HttpMethod.POST,
-                                "/api/v1/auth/token", "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll()
-                        .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**", "/actuator/health").permitAll()
-                        .anyRequest().authenticated())
+                .authorizeHttpRequests(authorize -> {
+                    authorize.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                            .requestMatchers(HttpMethod.POST,
+                                    "/api/v1/auth/token", "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll()
+                            .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**", "/actuator/health").permitAll();
+                    authorize.requestMatchers("/actuator/metrics", "/actuator/metrics/**")
+                            .hasRole("SYSTEM_ADMIN");
+                    if (mockWebhookEnabled) {
+                        authorize.requestMatchers(HttpMethod.POST, MockLeadWebhookController.PATH).permitAll();
+                    }
+                    authorize.anyRequest().authenticated();
+                })
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(entryPoint).accessDeniedHandler(deniedHandler))
                 .oauth2ResourceServer(resourceServer -> resourceServer
                         .bearerTokenResolver(resolver)

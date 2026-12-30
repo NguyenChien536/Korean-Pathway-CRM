@@ -82,7 +82,7 @@ class CustomerControllerTest {
         UUID id = UUID.randomUUID();
         mvc.perform(patch("/api/v1/customers/{customerId}", id)
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content("{\"fullName\":\"Nguyễn Văn An\",\"status\":\"ACTIVE\"}"))
+                        .content("{\"expectedPersonVersion\":0,\"expectedVersion\":0,\"fullName\":\"Nguyễn Văn An\",\"status\":\"ACTIVE\"}"))
                 .andExpect(status().isOk());
         verify(service).updateCustomer(eq(id), argThat(request ->
                 "Nguyễn Văn An".equals(request.getFullName()) && request.getStatus() != null));
