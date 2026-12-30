@@ -1,6 +1,25 @@
 # Korean Pathway CRM
 
-Korean Pathway CRM is a single-organization CRM backend for a Korean study-abroad consulting center. The project is being developed as a learning and portfolio project, one business module at a time.
+<p align="center">
+  <strong>A backend CRM for a Korean study-abroad consulting center.</strong><br>
+  Lead intake, customer lifecycle, authorization, webhook processing and operational workflows.
+</p>
+
+<p align="center">
+  <img alt="Java" src="https://img.shields.io/badge/Java-17-ED8B00?style=flat-square&logo=openjdk">
+  <img alt="Spring Boot" src="https://img.shields.io/badge/Spring%20Boot-4.0.6-6DB33F?style=flat-square&logo=springboot">
+  <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white">
+  <img alt="Redis" src="https://img.shields.io/badge/Redis-DC382D?style=flat-square&logo=redis&logoColor=white">
+  <img alt="Flyway" src="https://img.shields.io/badge/Flyway-Migrations-CC0200?style=flat-square&logo=flyway">
+</p>
+
+## Architecture
+
+![Korean Pathway CRM system overview](docs/architecture.svg)
+
+The API uses JWT authentication and role/record-scope checks, persists CRM data in PostgreSQL, and can use Redis for selected cache/rate-limit features. Signed mock webhook events are deduplicated before background processing.
+
+Korean Pathway CRM is a single-organization CRM backend being developed as a learning and portfolio project, one business module at a time.
 
 ## Try the backend demo
 
