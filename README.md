@@ -1,6 +1,15 @@
 # Korean Pathway CRM
 
-Korean Pathway CRM is a single-organization CRM backend for a Korean study-abroad consulting center. The project is being developed as a learning and portfolio project, one business module at a time.
+<p align="center">
+  <strong>A backend CRM for a Korean study-abroad consulting center.</strong><br>
+  This page describes the baseline implementation on <code>main</code>.
+</p>
+
+![Korean Pathway CRM main branch architecture](docs/architecture.svg)
+
+> **Active development:** the expanded CRM workflows are maintained on the [`develop` branch](https://github.com/NguyenChien536/Korean-Pathway-CRM/tree/develop). Its README documents the newer Lead/Customer workflows, webhook worker, Redis-backed features and dashboard benchmark.
+
+Korean Pathway CRM is a single-organization CRM backend being developed as a learning and portfolio project, one business module at a time.
 
 ## Current implementation
 
